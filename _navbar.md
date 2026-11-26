@@ -1,3 +1,3 @@
-- [开箱上手](start/prepare.md)
-- [SDK 开发](development/host-sdk.md)
-- [板端应用](development/board.md)
+- [开箱上手](chapter-1.md)
+- [SDK 开发](chapter-2.md)
+- [板端应用](chapter-3.md)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="CamBold 用户与开发者文档：开箱上手、深度与建图定位、统一 C SDK、Debian 12 板端应用开发。">
+  <meta name="description" content="CamBold 用户与开发者文档：开箱上手、深度与建图定位、相机标定与报告、统一 C SDK、Debian 12 板端应用开发。">
   <meta name="theme-color" content="#2563eb">
   <title>CamBold · 用户与开发者文档</title>
   <link rel="icon" type="image/svg+xml" href="assets/images/mark.svg">
@@ -18,13 +18,13 @@
       name: 'CamBold', nameLink: '#/',
       homepage: 'README.md', loadSidebar: true, loadNavbar: true,
       alias: {'/.*/_sidebar.md':'/_sidebar.md','/.*/_navbar.md':'/_navbar.md'},
-      relativePath: false, subMaxLevel: 2, auto2top: true,
-      noCompileLinks: ['examples/.*', 'assets/.*'],
+      relativePath: false, subMaxLevel: 3, auto2top: true,
+      noCompileLinks: ['assets/.*'],
       routerMode: 'hash', notFoundPage: '404.md',
-      search: {paths: 'auto', placeholder: '搜索功能、操作或接口', noData: '未找到相关内容', depth: 3, namespace: 'cambold-wiki-v2'},
+      search: {paths: 'auto', placeholder: '搜索功能、操作或接口', noData: '未找到相关内容', depth: 3, namespace: 'cambold-wiki'},
       plugins: [function (hook, vm) {
         hook.afterEach(function (html) {
-          return html + '<footer class="doc-footer">CamBold · 用户与开发者文档 <span>文档基线：2026-11-13</span></footer>';
+          return html + '<footer class="doc-footer">CamBold · 用户与开发者文档 <span>2026-11-26</span></footer>';
         });
         hook.doneEach(function () {
           document.querySelectorAll('.markdown-section pre').forEach(function (pre) {
