@@ -11,40 +11,10 @@
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
+  <button id="wiki-language" type="button" class="wiki-language" aria-label="Switch to English">English</button>
   <div id="app">正在加载 CamBold 文档……</div>
-  <noscript>请启用 JavaScript，或直接阅读本目录中的 Markdown 文档。</noscript>
-  <script>
-    window.$docsify = {
-      name: 'CamBold', nameLink: '#/',
-      homepage: 'README.md', loadSidebar: true, loadNavbar: true,
-      alias: {'/.*/_sidebar.md':'/_sidebar.md','/.*/_navbar.md':'/_navbar.md'},
-      relativePath: false, subMaxLevel: 3, auto2top: true,
-      noCompileLinks: ['assets/.*'],
-      routerMode: 'hash', notFoundPage: '404.md',
-      search: {paths: 'auto', placeholder: '搜索功能、操作或接口', noData: '未找到相关内容', depth: 3, namespace: 'cambold-wiki'},
-      plugins: [function (hook, vm) {
-        hook.afterEach(function (html) {
-          return html + '<footer class="doc-footer">CamBold · 用户与开发者文档 <span>2026-11-26</span></footer>';
-        });
-        hook.doneEach(function () {
-          document.querySelectorAll('.markdown-section pre').forEach(function (pre) {
-            if (pre.querySelector('.copy-code')) return;
-            var button = document.createElement('button');
-            button.className = 'copy-code'; button.type = 'button'; button.textContent = '复制';
-            button.addEventListener('click', async function () {
-              var code = pre.querySelector('code');
-              try { await navigator.clipboard.writeText(code ? code.textContent : pre.textContent); button.textContent = '已复制'; }
-              catch (_) { button.textContent = '请选择代码复制'; }
-              setTimeout(function () { button.textContent = '复制'; }, 1800);
-            });
-            pre.appendChild(button);
-          });
-          document.querySelectorAll('.markdown-section img').forEach(function (img) { img.loading = 'lazy'; });
-          document.title = (document.querySelector('.markdown-section h1')?.textContent || '用户与开发者文档') + ' · CamBold';
-        });
-      }]
-    };
-  </script>
+  <noscript>请启用 JavaScript，或直接阅读本目录中的 Markdown 文档。 Enable JavaScript, or read the Markdown files directly.</noscript>
+  <script src="assets/site.js"></script>
   <script src="assets/vendor/docsify/docsify.min.js"></script>
   <script src="assets/vendor/prism/prism-c.js"></script>
   <script src="assets/vendor/prism/prism-cpp.js"></script>

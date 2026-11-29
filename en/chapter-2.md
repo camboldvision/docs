@@ -1,0 +1,1031 @@
+# Chapter 2 - SDK development
+
+> [CamBold Viewer](https://github.com/camboldvision/cambold_viewer) provides a complete example of an SDK application.
+> For development with an AI coding tool, provide the [SDK](https://github.com/camboldvision/cambold_sdk), [Viewer](https://github.com/camboldvision/cambold_viewer) and [documentation](https://github.com/camboldvision/docs) repositories together with your requirements.
+
+## Development options
+
+Include `cb_sdk.h` and link `CamBold::SDK` through CMake. Select the USB or LOCAL backend at build time. Both expose the same C API.
+
+| Backend | Runs on | CMake option |
+| --- | --- | --- |
+| USB | Windows / Linux / macOS host | `CB_SDK_BACKEND=USB` |
+| LOCAL | Debian 12 on the camera | `CB_SDK_BACKEND=LOCAL`; see [Chapter 3](chapter-3.md#cross-compilation-and-deployment) |
+
+The `cambold_sdk` source package contains the public header, `examples/camera.c` and dependencies. Building requires CMake 3.16 or later and C11 / C++17 compilers. C projects must also enable CXX. The SDK currently builds a static library. Python, C# and Rust applications can call a shared-library wrapper exposing a C ABI.
+
+## Build examples
+
+### Bundled SDK example
+
+Download [camboldvision/cambold_sdk](https://github.com/camboldvision/cambold_sdk). See [Chapter 1](chapter-1.md#build-from-source-on-windows) for the Windows build environment and source download. Run these commands from the directory containing `cambold_sdk`, using **MSYS2 UCRT64** on Windows or a native terminal on Linux / macOS.
+
+```bash
+cmake -S cambold_sdk -B build/sdk-usb -G Ninja -DCB_SDK_BACKEND=USB -DCB_SDK_BUILD_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/sdk-usb --parallel 4
+./build/sdk-usb/examples/cb_camera_example.exe 10 1 1 0
+```
+
+Arguments are **duration in seconds, IMU, video and depth**, in that order. Use `0` / `1` for switches. A duration of `0`, or no duration, runs until Ctrl+C. Use `10 0 1 1` to test video and depth. Omit `.exe` on Linux / macOS, and use `sudo` on macOS; see [platform permissions](chapter-1.md#linux-and-macos). Close other host applications accessing the camera before running.
+
+### File output example
+
+This example queries configuration, reads IMU samples, saves one raw stereo JPEG, or saves disparity and a colored point cloud.
+
+Create `my_camera_app`, place the SDK source inside it, and create `CMakeLists.txt` and `main.cpp`:
+
+```text
+my_camera_app/
+  CMakeLists.txt
+  main.cpp
+  cambold_sdk/
+    CMakeLists.txt
+    include/cb_sdk.h
+```
+
+Save the following as `CMakeLists.txt`. In Windows Notepad, select **All files** as the file type:
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(cambold_host_example LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CB_SDK_BACKEND USB CACHE STRING "")
+add_subdirectory(cambold_sdk sdk)
+add_executable(cambold_example main.cpp)
+target_link_libraries(cambold_example PRIVATE CamBold::SDK)
+if(MINGW)
+  target_link_options(cambold_example PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
+```
+
+Expand the code below and save it as `main.cpp`.
+
+<details>
+<summary>main.cpp: connection, IMU, JPEG and point cloud output</summary>
+
+```cpp
+// User example: USB discovery, asynchronous requests, image, IMU and disparity.
+#include "cb_sdk.h"
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+using namespace std::chrono_literals;
+
+struct State {
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::map<uint64_t, int> results;
+  cb_device_config config{};
+  cb_stereo_status stereo{};
+  bool have_config = false, have_stereo = false, collect_imu = false;
+  std::vector<cb_imu_sample> imu;
+};
+static void on_event(const cb_event *event, void *user) {
+  auto &s = *static_cast<State *>(user);
+  std::lock_guard<std::mutex> guard(s.mutex);
+  if (event->type == CB_EVENT_RESULT)
+    s.results[event->request_id] = event->result;
+  else if (event->type == CB_EVENT_DEVICE_CONFIG)
+    s.have_config = cb_decode_device_config(event->payload, event->payload_size, &s.config) == 0;
+  else if (event->type == CB_EVENT_STEREO_STATUS)
+    s.have_stereo = cb_decode_stereo_status(event->payload, event->payload_size, &s.stereo) == 0;
+  else if (event->type == CB_EVENT_IMU_BATCH && s.collect_imu) {
+    cb_imu_sample samples[64];
+    size_t count = 64;
+    if (!cb_decode_imu_batch(event->payload, event->payload_size, samples, &count) &&
+        s.imu.size() + count <= 16000)
+      s.imu.insert(s.imu.end(), samples, samples + count);
+  }
+  s.changed.notify_all();
+}
+class Device {
+public:
+  State state;
+  std::unique_ptr<cb_t, decltype(&cb_close)> host{nullptr, cb_close};
+  bool stop_stereo = false, stop_imu = false;
+  Device() {
+    cb_config config{};
+    config.callback = on_event;
+    config.user = &state;
+    cb_t *raw = nullptr;
+    if (cb_open(&config, &raw)) throw std::runtime_error("cb_open failed");
+    host.reset(raw);
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while (!cb_connected(host.get()) && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(100ms);
+    if (!cb_connected(host.get())) throw std::runtime_error("Camera connection timed out");
+    cb_request_device_config(host.get(), cb_next_request_id(host.get()));
+    cb_request_stereo_status(host.get(), cb_next_request_id(host.get()));
+    std::unique_lock<std::mutex> lock(state.mutex);
+    if (!state.changed.wait_for(lock, 10s, [&] { return state.have_config && state.have_stereo; }))
+      throw std::runtime_error("Device configuration timed out");
+  }
+  ~Device() {
+    // Restore runtime output switches opened by this example.
+    try {
+      if (stop_stereo) request([&](uint64_t id) { return cb_set_disparity_enabled(host.get(), 0, id); });
+      if (stop_imu) request([&](uint64_t id) { return cb_set_imu_output(host.get(), 0, id); });
+    } catch (const std::exception &e) { std::cerr << "Cleanup: " << e.what() << '\n'; }
+  }
+  template <typename Send> void request(Send send) {
+    const auto id = cb_next_request_id(host.get());
+    const int queued = send(id);
+    if (queued) throw std::runtime_error("Request submission failed: " + std::to_string(queued));
+    std::unique_lock<std::mutex> lock(state.mutex);
+    if (!state.changed.wait_for(lock, 15s, [&] { return state.results.count(id) != 0; }))
+      throw std::runtime_error("Request completion timed out");
+    const int result = state.results.at(id);
+    state.results.erase(id);
+    if (result) throw std::runtime_error("Device rejected request: " + std::to_string(result));
+  }
+};
+
+struct JpegCapture {
+  std::mutex mutex;
+  std::condition_variable ready;
+  int skip = 15;
+  uint64_t sequence = 0, timestamp = 0;
+  uint32_t exposure[2]{}, width = 0, height = 0;
+  std::vector<uint8_t> bytes;
+};
+static void on_jpeg(const cb_video_frame *frame, void *user) {
+  auto &s = *static_cast<JpegCapture *>(user);
+  std::lock_guard<std::mutex> lock(s.mutex);
+  if (s.skip) { --s.skip; return; }
+  if (!s.bytes.empty() || !(frame->flags & CB_VIDEO_TIMESTAMP_VALID)) return;
+  // The SDK owns frame->jpeg. Copy before returning from the callback.
+  s.bytes.assign(frame->jpeg, frame->jpeg + frame->jpeg_size);
+  s.sequence = frame->sequence; s.timestamp = frame->timestamp_monotonic_ns;
+  s.exposure[0] = frame->exposure_us[0]; s.exposure[1] = frame->exposure_us[1];
+  s.width = frame->width; s.height = frame->height;
+  s.ready.notify_all();
+}
+static void save_jpeg(const std::string &path) {
+  JpegCapture data;
+  cb_video_config config{}; config.callback = on_jpeg; config.user = &data;
+  cb_video_t *raw = nullptr;
+  if (cb_video_open(&config, &raw)) throw std::runtime_error("UVC open failed");
+  std::unique_ptr<cb_video_t, decltype(&cb_video_close)> uvc(raw, cb_video_close);
+  char error[512]{};
+  if (cb_video_start(uvc.get(), error, sizeof(error))) throw std::runtime_error(error);
+  std::unique_lock<std::mutex> lock(data.mutex);
+  if (!data.ready.wait_for(lock, 20s, [&] { return !data.bytes.empty(); }))
+    throw std::runtime_error("UVC frame timed out");
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char *>(data.bytes.data()), data.bytes.size());
+  if (!file) throw std::runtime_error("Cannot write JPEG file");
+  std::cout << "JPEG " << data.width << 'x' << data.height << " sequence=" << data.sequence
+            << " timestamp_ns=" << data.timestamp << " exposure_us=" << data.exposure[0]
+            << ',' << data.exposure[1] << " file=" << path << '\n';
+}
+static void read_imu(Device &device, int seconds) {
+  bool was_enabled;
+  {
+    std::lock_guard<std::mutex> lock(device.state.mutex);
+    was_enabled = device.state.config.imu_output_enabled != 0;
+  }
+  device.stop_imu = !was_enabled;
+  device.request([&](uint64_t id) { return cb_set_imu_output(device.host.get(), 1, id); });
+  // Allow the newly enabled stream to drain its initial buffered records.
+  std::this_thread::sleep_for(500ms);
+  {
+    std::lock_guard<std::mutex> lock(device.state.mutex);
+    device.state.imu.clear();
+    device.state.collect_imu = true;
+  }
+  std::this_thread::sleep_for(std::chrono::seconds(seconds));
+  std::lock_guard<std::mutex> lock(device.state.mutex);
+  device.state.collect_imu = false;
+  if (device.state.imu.empty()) throw std::runtime_error("No IMU samples received");
+  std::cout << "IMU samples=" << device.state.imu.size() << '\n';
+  for (size_t i = 0; i < std::min<size_t>(10, device.state.imu.size()); ++i) {
+    const auto &s = device.state.imu[i];
+    std::cout << s.sequence << " timestamp_ns=" << s.timestamp_monotonic_ns
+              << " accel_m_s2=" << s.accel[0] << ',' << s.accel[1] << ',' << s.accel[2]
+              << " gyro_rad_s=" << s.gyro[0] << ',' << s.gyro[1] << ',' << s.gyro[2] << '\n';
+  }
+}
+static void save_depth(Device &device, const std::string &prefix) {
+  {
+    std::lock_guard<std::mutex> lock(device.state.mutex);
+    if (!(device.state.stereo.flags & CB_STEREO_AVAILABLE))
+      throw std::runtime_error(device.state.stereo.message);
+    device.stop_stereo = !(device.state.stereo.flags & CB_STEREO_ENABLED);
+  }
+  device.request([&](uint64_t id) { return cb_set_disparity_enabled(device.host.get(), 1, id); });
+  cb_disparity frame{};
+  std::vector<uint16_t> disparity, rgb;
+  const auto deadline = std::chrono::steady_clock::now() + 25s;
+  int result = -EAGAIN;
+  while (std::chrono::steady_clock::now() < deadline) {
+    result = cb_get_disparity(device.host.get(), 0, &frame, disparity.data(), disparity.size(), rgb.data(), rgb.size());
+    if (!result) break;
+    if (result == -ENOSPC) {
+      disparity.resize(size_t(frame.width) * frame.height); rgb.resize(disparity.size());
+    } else if (result != -EAGAIN) throw std::runtime_error("Disparity read failed: " + std::to_string(result));
+    std::this_thread::sleep_for(20ms);
+  }
+  if (result) throw std::runtime_error("Disparity frame timed out");
+  std::ofstream f16(prefix + ".f16", std::ios::binary), ppm(prefix + ".ppm", std::ios::binary);
+  // Raw IEEE-754 binary16 samples in little-endian row-major file order.
+  // Width, height, format and reconstruction parameters are in the JSON sidecar.
+  ppm << "P6\n" << frame.width << ' ' << frame.height << "\n255\n";
+  auto color = [](uint16_t c, int channel) -> uint8_t {
+    return channel == 0 ? ((c >> 11) & 31) * 255 / 31 :
+           channel == 1 ? ((c >> 5) & 63) * 255 / 63 : (c & 31) * 255 / 31;
+  };
+  size_t count = 0;
+  for (size_t i = 0; i < disparity.size(); ++i) {
+    f16.put(char(disparity[i] & 255)); f16.put(char(disparity[i] >> 8));
+    for (int c = 0; c < 3; ++c) ppm.put(char(color(rgb[i], c)));
+    const double d = cb_fp16_to_float(disparity[i]);
+    float xyz[3];
+    if (!cb_disparity_to_point(&frame,float(i%frame.width),float(i/frame.width),float(d),xyz)) {
+      const double distance=std::sqrt(double(xyz[0])*xyz[0]+double(xyz[1])*xyz[1]+double(xyz[2])*xyz[2]);
+      if (distance >= 0.03 && distance <= 10) ++count;
+    }
+  }
+  std::ofstream ply(prefix + ".ply");
+  ply << "ply\nformat ascii 1.0\ncomment metres; rectified left optical X right Y down Z forward\n"
+      << "element vertex " << count << "\nproperty float x\nproperty float y\nproperty float z\n"
+      << "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+  ply << std::setprecision(9);
+  for (size_t i = 0; i < disparity.size(); ++i) {
+    const double d = cb_fp16_to_float(disparity[i]);
+    if (!std::isfinite(d) || d <= 0) continue;
+    float xyz[3];
+    if (cb_disparity_to_point(&frame,float(i%frame.width),float(i/frame.width),float(d),xyz)) continue;
+    const double distance=std::sqrt(double(xyz[0])*xyz[0]+double(xyz[1])*xyz[1]+double(xyz[2])*xyz[2]);
+    if (distance < 0.03 || distance > 10) continue;
+    ply << xyz[0] << ' ' << xyz[1] << ' ' << xyz[2];
+    for (int c = 0; c < 3; ++c) ply << ' ' << unsigned(color(rgb[i], c));
+    ply << '\n';
+  }
+  std::ofstream meta(prefix + ".json");
+  meta << std::setprecision(9) << "{\n  \"frame_id\": \"" << frame.frame_id
+       << "\",\n  \"timestamp_monotonic_ns\": \"" << frame.timestamp_monotonic_ns
+       << "\",\n  \"width\": " << frame.width << ",\n  \"height\": " << frame.height
+       << ",\n  \"focal_px\": " << frame.focal_px << ",\n  \"cx\": " << frame.cx
+       << ",\n  \"cy\": " << frame.cy << ",\n  \"baseline_metres\": " << frame.baseline_metres
+       << ",\n  \"mode_id\": " << frame.mode_id
+       << ",\n  \"projection\": " << frame.projection
+       << ",\n  \"fy\": " << frame.fy
+       << ",\n  \"vertical_fov_deg\": " << frame.vertical_fov_deg
+       << ",\n  \"disparity_format\": " << frame.disparity_format << "\n}\n";
+  if (!f16 || !ppm || !ply || !meta) throw std::runtime_error("Cannot write output files");
+  std::cout << "DISPARITY " << frame.width << 'x' << frame.height << " timestamp_ns="
+            << frame.timestamp_monotonic_ns << " points=" << count << " prefix=" << prefix << '\n';
+}
+int main(int argc, char **argv) {
+  try {
+    const std::string action = argc > 1 ? argv[1] : "help";
+    if (action == "help" || action == "--help") {
+      std::cout << "cambold_example info | imu [seconds] | image FILE.jpg | depth PREFIX\n";
+      return 0;
+    }
+    if (action != "info" && action != "imu" && action != "image" && action != "depth")
+      throw std::runtime_error("Unknown action; use --help");
+    if ((action == "image" || action == "depth") && argc != 3)
+      throw std::runtime_error("A file path or output prefix is required");
+    Device device;
+    if (action == "info") {
+      std::lock_guard<std::mutex> lock(device.state.mutex);
+      const auto &c = device.state.config; const auto &s = device.state.stereo;
+      std::cout << "Connected\nfps=" << c.frame_rate << " imu=" << c.imu_output_enabled << " frame_rates=";
+      for (uint32_t i = 0; i < c.frame_rate_count; ++i) std::cout << c.frame_rates[i] << ' ';
+      std::cout << "\nstereo_flags=" << s.flags << " focal_px=" << s.focal_px << " message=" << s.message << '\n';
+      for (uint32_t i = 0; i < s.mode_count; ++i)
+        std::cout << "mode=" << s.modes[i].id << ' ' << s.modes[i].width << 'x' << s.modes[i].height << " max_fps=" << s.modes[i].max_fps << '\n';
+    } else if (action == "image") save_jpeg(argv[2]);
+    else if (action == "imu") read_imu(device, argc > 2 ? std::max(1, std::min(60, std::stoi(argv[2]))) : 5);
+    else save_depth(device, argv[2]);
+    return 0;
+  } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+}
+```
+
+</details>
+
+Open the terminal described above in **`my_camera_app`**, then build and run:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+./build/cambold_example.exe info
+./build/cambold_example.exe imu 5
+./build/cambold_example.exe image stereo.jpg
+./build/cambold_example.exe depth sample
+```
+
+Omit `.exe` on Linux / macOS and prefix the run command with `sudo` on macOS. Results appear in the terminal; files are written to the current directory.
+
+`image` saves the raw side-by-side stereo JPEG. `depth` creates `sample.f16` (FP16 disparity), `sample.ppm` (color), `sample.json` (dimensions, timestamp and geometry) and `sample.ply` (colored point cloud). Only valid points between 0.03 and 10 m are saved. Depth requires valid calibration and models and may reduce the frame rate to the mode limit. On exit, the program attempts to disable the IMU upload and depth output it enabled.
+
+Reuse this CMake structure and replace `main.cpp` for your application.
+
+## Calling conventions
+
+![SDK connection and shutdown sequence](../assets/images/sdk-lifecycle.en.svg)
+
+Zero-initialize option structures, call `cb_open()` and wait for a connection before querying capabilities, configuring or subscribing. Create and close video handles separately. The SDK reconnects automatically. After reconnection, query capabilities again, rebuild subscriptions, resend required commands, and clear old frame IDs and timestamp caches.
+
+For ordinary control requests, generate an ID with `cb_next_request_id()`. A return value of 0 means the request was queued. Match the asynchronous result by request ID:
+
+| Operation | Result source |
+| --- | --- |
+| Ordinary control | `CB_EVENT_RESULT` |
+| SLAM | JSON `state.last_result` and actual state |
+| Calibration | Status JSON `ok` / `error` |
+
+| Data | Memory and threading rules |
+| --- | --- |
+| Event `payload` / `text`, video `jpeg` | Borrowed SDK memory, valid only during the callback; copy to retain it |
+| Getter output buffers | Allocated and released by the application; capacity units are specified per API |
+| SLAM JSON | Allocated by the SDK; release with `cb_slam_free_json()` |
+| Callbacks | May run concurrently; copy or enqueue data, and perform expensive work and shutdown on application threads |
+
+Before exiting, stop application reader threads, then close video and control handles. The SDK receives images, IMU, depth and status in the background. Getters read local caches.
+
+Most `int` functions return 0 on success and a negative error code on failure. String getters, Boolean queries and byte readers use the documented return semantics. Compare symbolic error constants in cross-platform code.
+
+| Return value | Meaning |
+| --- | --- |
+| `-EAGAIN` | No data yet; retry later |
+| `-ENOSPC` | Buffer too small; read returned sizes only where documented |
+| `-EINVAL` | Invalid argument or data format |
+| `-ENOTCONN` | Connection or feature handshake not ready |
+| `-EBUSY` | Conflicting operation or resource in use |
+| `-ENOENT` | Information not cached yet |
+| `-ENOTSUP` | Feature not supported |
+| `CB_STEREO_CALIBRATION_ERROR` (-2001) | Calibration missing or invalid |
+| `CB_STEREO_MODEL_ERROR` (-2002) | Depth resources missing or invalid |
+
+In the APIs below, `host` is returned by `cb_open()`. Unless noted otherwise, `capacity` / `size` are in bytes. The matching `include/cb_sdk.h` defines the authoritative prototypes and layouts.
+
+## Connection and device control API
+
+### cb_open
+
+```c
+int cb_open(const cb_config *config, cb_t **out_host);
+```
+
+Create a control handle and start background connection. A NULL `config` selects defaults. On success, `out_host` receives the handle. Wait for a connection event or nonzero `cb_connected()` before operating the device.
+
+### cb_close
+
+```c
+void cb_close(cb_t *host);
+```
+
+Close and release a control handle. NULL is safe. See [Calling conventions](#calling-conventions) for shutdown order.
+
+### cb_connected
+
+```c
+int cb_connected(const cb_t *host);
+```
+
+Read control connection state: nonzero when connected, otherwise 0. Check SLAM status separately for SLAM readiness.
+
+### cb_refresh_connection
+
+```c
+int cb_refresh_connection(cb_t *host);
+```
+
+Reprobe connection and capabilities without blocking. A connection event confirms the handshake result.
+
+### cb_next_request_id
+
+```c
+uint64_t cb_next_request_id(cb_t *host);
+```
+
+Generate a uint64_t request ID to associate an asynchronous result with its request.
+
+### cb_get_control_port
+
+```c
+int cb_get_control_port(const cb_t *host, char *out, size_t capacity);
+```
+
+Return the string length excluding NUL: `bulk-control` for USB or `local-control` for LOCAL. Return `-ENOENT` when unavailable or `-ENOSPC` if the buffer is too small.
+
+### cb_get_debug_port
+
+```c
+int cb_get_debug_port(const cb_t *host, char *out, size_t capacity);
+```
+
+Read the logical name after opening the debug channel: `bulk-debug` or `local-debug`. Return semantics match `cb_get_control_port()`.
+
+### cb_get_device_name
+
+```c
+int cb_get_device_name(const cb_t *host, char *out, size_t capacity);
+```
+
+Copy the UTF-8 product name; return its byte length excluding NUL. The name refreshes on connection and clears on disconnection. Return `-ENOENT` if unavailable or `-ENOSPC` for insufficient capacity.
+
+### cb_request_metrics
+
+```c
+int cb_request_metrics(cb_t *host, uint64_t request_id);
+```
+
+Request system metrics, delivered through `CB_EVENT_METRICS`. The device also reports metrics with its low-frequency heartbeat.
+
+### cb_get_metrics_json
+
+```c
+int cb_get_metrics_json(const cb_t *host, char *out, size_t capacity);
+```
+
+Copy cached system metrics; return the JSON byte length excluding NUL. Return `-ENOENT` if unavailable or `-ENOSPC` for insufficient capacity. Treat missing fields as unavailable.
+
+### cb_get_last_error
+
+```c
+int cb_get_last_error(const cb_t *host, char *out, size_t capacity);
+```
+
+Copy the latest error, truncate to capacity and NUL-terminate. Return bytes copied; the string may be empty. Use the matching request event to confirm an individual control request's result.
+
+### cb_request_device_config
+
+```c
+int cb_request_device_config(cb_t *host, uint64_t request_id);
+```
+
+Request configuration and supported frame rates through `CB_EVENT_DEVICE_CONFIG`. These are also reported after handshake.
+
+### cb_decode_device_config
+
+```c
+int cb_decode_device_config(const uint8_t *payload, size_t payload_size, cb_device_config *out_config);
+```
+
+Decode a configuration event. Read valid fields according to `valid_flags` and `frame_rate_count`.
+
+### cb_set_imu_output
+
+```c
+int cb_set_imu_output(cb_t *host, int enable, uint64_t request_id);
+```
+
+`enable=0` disables IMU upload for this connection; nonzero enables it. Disabled at boot. USB returns `-EBUSY` if enabling during dense SLAM; LOCAL permits both.
+
+### cb_set_frame_rate
+
+```c
+int cb_set_frame_rate(cb_t *host, uint32_t fps, uint64_t request_id);
+```
+
+Select `fps` from the device mode table. The persisted setting affects the entire device. Changes may be restricted while depth or SLAM is running.
+
+## Images and IMU
+
+The video callback supplies a side-by-side stereo JPEG. Split left and right images after decoding. Read dimensions from `width` / `height`, and check `flags` for timestamp and exposure validity.
+
+```c
+static void on_image(const cb_video_frame *f, void *user)
+{
+    /* Copy f->jpeg_size bytes from f->jpeg for application-thread processing. */
+}
+
+cb_video_t *video = NULL;
+cb_video_config config = {0};
+config.callback = on_image;
+char error[256] = {0};
+int rc = cb_video_open(&config, &video);
+if (rc == 0) rc = cb_video_start(video, error, sizeof(error));
+/* Call cb_video_close(video) on an application thread during shutdown. */
+```
+
+Set the event callback in `cb_config.callback`, enable IMU upload after connecting, and call `cb_decode_imu_batch()` on `CB_EVENT_IMU_BATCH`. If the buffer is too small, resize using the returned count and decode again while the payload is valid.
+
+Image, IMU, depth and pose timestamps use the **device monotonic clock, in nanoseconds**. Image time is the left exposure midpoint; depth retains source image time. Associate streams by timestamp. The clock restarts when the camera reboots.
+
+### cb_video_open
+
+```c
+int cb_video_open(const cb_video_config *config, cb_video_t **out_uvc);
+```
+
+Create a separate video handle. `config` may be NULL. Call `cb_video_start()` after successful creation.
+
+### cb_video_start
+
+```c
+int cb_video_start(cb_video_t *uvc, char *error, size_t error_capacity);
+```
+
+Start JPEG callbacks. Pass `error=NULL`, `error_capacity=0` to ignore error text. On failure, provide a NUL-terminated error when possible.
+
+### cb_video_stop
+
+```c
+void cb_video_stop(cb_video_t *uvc);
+```
+
+Stop capture and retain the handle for another `cb_video_start()`. NULL is safe.
+
+### cb_video_close
+
+```c
+void cb_video_close(cb_video_t *uvc);
+```
+
+Stop video and release the handle. NULL is safe.
+
+### cb_video_running
+
+```c
+int cb_video_running(const cb_video_t *uvc);
+```
+
+Return 1 while the video session is running, otherwise 0. NULL returns 0.
+
+### cb_decode_imu_batch
+
+```c
+int cb_decode_imu_batch(const uint8_t *payload, size_t payload_size, cb_imu_sample *out_samples, size_t *inout_sample_count);
+```
+
+`count` is the sample array capacity in elements on input and actual count on success. If the array is NULL or too small, return `-ENOSPC` and the required count. Malformed data returns `-EINVAL`.
+
+### cb_decode_frame_meta
+
+```c
+int cb_decode_frame_meta(const uint8_t *payload, size_t payload_size, cb_frame_meta *out_frames, size_t *inout_frame_count);
+```
+
+Decode image metadata. `count` is element capacity on input and actual count on success. On `-ENOSPC`, return the required count. The video callback supplies the corresponding JPEG.
+
+## Depth API
+
+Query status and select from `modes[]`. Stop SLAM and disable depth before changing geometry. Wait for success before enabling depth. See [Chapter 1](chapter-1.md#depth-and-point-clouds) for modes and frame-rate limits.
+
+The paired getter retrieves **FP16 disparity** and the **RGB565 rectified left image** from the same frame:
+
+```cpp
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include "cb_sdk.h"
+
+cb_disparity meta{};
+const size_t capacity = CB_MAX_DISPARITY_WIDTH * CB_MAX_DISPARITY_HEIGHT;
+std::vector<uint16_t> disparity(capacity), color(capacity);
+uint64_t last_id = 0; // Retain this value; reset on reconnection.
+int rc = cb_get_disparity(camera, last_id, &meta,
+    disparity.data(), disparity.size(), color.data(), color.size());
+if (rc == 0) {
+    last_id = meta.frame_id;
+    for (uint32_t v = 0; v < meta.height; ++v) {
+        for (uint32_t u = 0; u < meta.width; ++u) {
+            size_t i = size_t(v) * meta.width + u;
+            float d = cb_fp16_to_float(disparity[i]), xyz[3];
+            if (!std::isfinite(d) || d <= 0 ||
+                cb_disparity_to_point(&meta, float(u), float(v), d, xyz) != 0)
+                continue;
+            uint16_t c = color[i];
+            uint8_t r = uint8_t(((c >> 11) & 31) * 255 / 31);
+            uint8_t g = uint8_t(((c >> 5) & 63) * 255 / 63);
+            uint8_t b = uint8_t((c & 31) * 255 / 31);
+            // xyz is in metres; r/g/b are the corresponding pixel colors.
+        }
+    }
+} // Retry later on -EAGAIN; resize and retry on -ENOSPC.
+```
+
+### cb_request_stereo_status
+
+```c
+int cb_request_stereo_status(cb_t *, uint64_t request_id);
+```
+
+Query availability, current parameters and modes through `CB_EVENT_STEREO_STATUS`.
+
+### cb_decode_stereo_status
+
+```c
+int cb_decode_stereo_status(const uint8_t *, size_t, cb_stereo_status *);
+```
+
+Decode depth status. Use `flags`, `error` and `message` to determine availability.
+
+### cb_set_disparity_enabled
+
+```c
+int cb_set_disparity_enabled(cb_t *, int enable, uint64_t request_id);
+```
+
+Nonzero `enable` subscribes to depth; 0 disables it. Confirm through the request result and depth status. Enabling adjusts and persists frame rate according to the mode limit.
+
+### cb_set_disparity_config
+
+```c
+int cb_set_disparity_config(cb_t *, uint32_t mode_id, float focal_px, uint64_t request_id);
+```
+
+Select horizontal perspective mode. `mode_id` comes from the mode table; `focal_px` must be finite and positive.
+
+### cb_set_disparity_config_ex
+
+```c
+int cb_set_disparity_config_ex(cb_t *, uint32_t mode_id, float focal_px, uint32_t projection, float vertical_fov_deg, uint64_t request_id);
+```
+
+Set projection and mode: `projection=0` for perspective or 1 for cylindrical. `focal_px` must be finite and positive; `vertical_fov_deg` must be finite and between 30 and 180 degrees. The mode must support the projection.
+
+### cb_set_disparity_config_with_cy
+
+```c
+int cb_set_disparity_config_with_cy(cb_t *, uint32_t mode_id, float focal_px,
+                                   uint32_t projection, float vertical_fov_deg,
+                                   float cy, uint64_t request_id);
+```
+
+Set projection, mode and output vertical principal point `cy`. `cy` is in pixels, positive downward, and finite; it may lie outside the image. Other requirements match `cb_set_disparity_config_ex`. Increasing `cy` reduces the lower scene included in the output. Confirm through `CB_EVENT_RESULT` and depth status. `cb_set_disparity_config` and `cb_set_disparity_config_ex` reset `cy` to `(output_height - 1) / 2`; use this API for a custom principal point.
+
+### cb_get_disparity
+
+```c
+int cb_get_disparity(cb_t *, uint64_t after_id, cb_disparity *, uint16_t *disparity, size_t disparity_capacity, uint16_t *rgb565, size_t rgb565_capacity);
+```
+
+Copy the latest complete paired frame. Both capacities count uint16_t elements; output uses native byte order. `after_id=0` accepts the latest frame, otherwise a newer one is required. Return `-EAGAIN` if none. If either plane is absent or too small, return `-ENOSPC`, populate metadata and copy neither plane. Reset after_id on reconnection.
+
+### cb_decode_disparity
+
+```c
+int cb_decode_disparity(const uint8_t *, size_t, cb_disparity *, const uint8_t **disparity_le, const uint8_t **rgb565_le);
+```
+
+Decode an event and borrow byte pointers to two little-endian 16-bit planes. Pass NULL to ignore a plane. Pointers expire with the payload. Assemble 16-bit values from bytes to avoid unaligned access.
+
+### cb_fp16_to_float
+
+```c
+float cb_fp16_to_float(uint16_t bits);
+```
+
+Convert a binary16 bit pattern to float, including NaN and infinity. Reject nonfinite and nonpositive disparities.
+
+### cb_disparity_to_point
+
+```c
+int cb_disparity_to_point(const cb_disparity *, float u, float v, float disparity_px, float xyz[3]);
+```
+
+Convert pixel coordinates u/v and disparity into XYZ in the rectified left optical frame, in metres, using the projection model. Check pixel bounds first. Invalid parameters or results return `-EINVAL`.
+
+## SLAM API
+
+After the SLAM channel handshake, call `cb_slam_start()` with map name, mode and dense switch. Modes are `CB_SLAM_NEW` / `CB_SLAM_RESUME` / `CB_SLAM_LOCALIZATION`, fixed for the run. After stopping mapping, wait for saving before accessing map files.
+
+```c
+cb_slam_options options = {0};
+options.map_name = "office_1";
+options.map_mode = CB_SLAM_NEW;
+options.dense_reconstruction = 0;
+int rc = cb_slam_start(camera, &options);
+/* Confirm running state through JSON; call cb_slam_stop(camera) to finish. */
+```
+
+`cb_slam_set_processing(camera, 1, 0)` selects sparse mapping; `(camera, 0, 0)` pauses the backend; `(camera, 1, 1)` resumes dense mapping. Frontend state and the map are retained. Disabling the backend also disables dense reconstruction; reenabling processes only new frames. Wait for `processing_options_pending` to clear and check actual options before another change.
+
+USB dense operation restricts this connection's IMU upload; LOCAL has no restriction. One connection controls SLAM at a time; other LOCAL connections may keep receiving. Frame rate and geometry apply device-wide.
+
+### Pose and incremental maps
+
+`cb_slam_get_pose()` reads the latest pose cache, updated at 200 Hz. New samples replace previous samples. Compare timestamps to identify new samples. Clear or segment history when `run_id` / `epoch` changes.
+
+Use **one consumer** to call `cb_slam_poll_json()` and consume images and `map_delta`. Other threads may use `cb_slam_get_json()` for snapshots. Process all updates from one poll before rendering once.
+
+| `map_delta` operation | Application action |
+| --- | --- |
+| `reset` | Clear the previous display first |
+| `upsert` | Add or replace by ID; includes `id`, `p`, `q`, `count`, `xyzrgb16` |
+| `pose` | Update `p` / `q` for `id`, retaining the point cloud |
+| `erase` | Remove the keyframe and point cloud |
+
+Updates are in `updates`. `xyzrgb16` is base64 with 16 bytes per point: little-endian float32 XYZ, RGB888 and one padding byte. Points are in that keyframe's device inertial reference frame; apply its pose for map coordinates. Poses may arrive before point clouds during loading. Support keyframes with zero displayed points.
+
+Status JSON contains `state`, `pose`, `map_catalog` and UI field descriptions in `descriptors`. Parse optional fields from the actual response. 64-bit IDs and times may be decimal strings; preserve precision with JavaScript strings or BigInt.
+
+### cb_slam_start
+
+```c
+int cb_slam_start(cb_t *, const cb_slam_options *);
+```
+
+Send a start request with map name, mode and dense switch in options. Return `-ENOTCONN` if not ready. Loading may adjust camera configuration.
+
+### cb_slam_stop
+
+```c
+int cb_slam_stop(cb_t *);
+```
+
+Request a stop. Mapping modes save; localization retains the original map. Confirm completion through status.
+
+### cb_slam_set_processing
+
+```c
+int cb_slam_set_processing(cb_t *, int backend_enabled, int dense_reconstruction);
+```
+
+Switch backend and dense processing asynchronously, or set defaults while idle. Confirm through `state.backend_enabled`, `dense_reconstruction`, `processing_options_pending`. Pass initial options on start.
+
+### cb_slam_set_elevator
+
+```c
+int cb_slam_set_elevator(cb_t *, int enabled);
+```
+
+Nonzero enables elevator motion estimation, zero disables it. Disabled by default. Call while idle or running; confirm through `state.elevator_enabled`, `elevator_options_pending` and operation result.
+
+### cb_slam_refresh_maps
+
+```c
+int cb_slam_refresh_maps(cb_t *);
+```
+
+Request a map catalog refresh; read JSON `map_catalog`.
+
+### cb_slam_subscribe
+
+```c
+int cb_slam_subscribe(cb_t *, int preview, int map);
+```
+
+Nonzero `preview` / `map` subscribe to tracking image / map. Data delivery changes while SLAM keeps running.
+
+### cb_slam_imu_upload_blocked
+
+```c
+int cb_slam_imu_upload_blocked(cb_t *);
+```
+
+Check negative errors first. For valid calls, nonzero means upload restricted; 0 means allowed. LOCAL always returns 0. Reenable upload explicitly after a restriction is lifted.
+
+### cb_slam_get_pose
+
+```c
+int cb_slam_get_pose(cb_t *, cb_slam_pose *);
+```
+
+Copy the latest valid pose. Return `-EAGAIN` during initialization, before map alignment or when disconnected without a valid pose. Reading does not consume the cache.
+
+### cb_slam_get_json
+
+```c
+int cb_slam_get_json(cb_t *, char **out_json);
+```
+
+Allocate a NUL-terminated UTF-8 status snapshot without consuming pending deltas.
+
+### cb_slam_poll_json
+
+```c
+int cb_slam_poll_json(cb_t *, char **out_json);
+```
+
+Allocate JSON and consume pending images and map deltas. Use one consumer per handle.
+
+### cb_slam_free_json
+
+```c
+void cb_slam_free_json(char *);
+```
+
+Free get_json / poll_json strings. Free each pointer once; NULL is safe.
+
+### cb_slam_clear_view
+
+```c
+int cb_slam_clear_view(cb_t *);
+```
+
+Clear local SDK display caches, retaining algorithm state and the on-device map. Resubscribe and synchronize to restore the display.
+
+## Calibration API
+
+See [Chapter 1](chapter-1.md#camera-calibration) for the workflow. Query state and confirm the device is idle before starting.
+
+### cb_calibration_command
+
+```c
+int cb_calibration_command(cb_t *host, enum cb_calibration_action action,
+                           const cb_calibration_options *options,
+                           uint64_t request_id);
+```
+
+Send an action from the table below. `START_CAMERA` requires options: total tags 2-587, finite black-tag size in (0, 2] metres, finite gap ratio in [0, 2]. Other actions accept NULL.
+
+### cb_get_calibration_status
+
+```c
+int cb_get_calibration_status(cb_t *host, char *json, size_t capacity);
+```
+
+Copy NUL-terminated status JSON; return 0 on success, not length or required capacity. Insufficient capacity returns `-ENOSPC`. Reads only cache, initially possibly `{}`. Report chunks do not replace the cache.
+
+### cb_get_calibration_preview
+
+```c
+int cb_get_calibration_preview(cb_t *host, uint64_t after_sequence,
+                               cb_calibration_preview *info,
+                               uint8_t *jpeg, size_t *jpeg_size);
+```
+
+jpeg_size is byte capacity on input and actual length on success. Return `-EAGAIN` if no new frame, or `-ENOSPC` with required size if too small. A larger frame may arrive during retries. Advance after_sequence only after success; use 0 initially and on reconnection.
+
+### cb_request_calibration_report
+
+```c
+int cb_request_calibration_report(cb_t *host,
+                                  enum cb_calibration_report_kind kind,
+                                  uint32_t revision, uint32_t offset,
+                                  uint64_t request_id);
+```
+
+Read chunks asynchronously by kind, revision and offset, through status events with matching request IDs. Reports persist. Devices retaining only older YAML can return current parameters. See [Calibration actions and reports](#calibration-actions-and-reports) for assembly.
+
+### Calibration actions and reports
+
+| `cb_calibration_action` | Value | Purpose |
+| --- | --- | --- |
+| `CB_CALIBRATION_STATUS_QUERY` | 0 | Query status |
+| `CB_CALIBRATION_ENTER` | 1 | Enter after stopping SLAM and recording |
+| `CB_CALIBRATION_START_IMU` | 2 | Capture static IMU data |
+| `CB_CALIBRATION_START_CAMERA` | 3 | Start joint capture with valid IMU noise parameters |
+| `CB_CALIBRATION_SOLVE` | 4 | Solve; static tasks require 7,200 seconds of continuous stationary capture |
+| `CB_CALIBRATION_CANCEL` | 5 | Cancel capture or solving except during write/readback |
+| `CB_CALIBRATION_LEAVE` | 6 | Leave after completion or cancellation |
+
+Calibration status JSON has `version: 1`, `active`, `task`, `phase`, `step`, `error` / `warning`, counts and progress. Status events also carry chunks; inspect `ok` / `error` for request results.
+
+Reports available in normal mode:
+
+| Kind | Value | Content |
+| --- | --- | --- |
+| `CB_CALIBRATION_REPORT_CURRENT` | 0 | Current parameters |
+| `CB_CALIBRATION_REPORT_JOINT` | 1 | Joint report |
+| `CB_CALIBRATION_REPORT_IMU` | 2 | Static report |
+
+Start with `revision=0, offset=0`. Matching status events contain `report_chunk:{kind,revision,offset,total,data}`. Chunks are at most 8,192 bytes; reports at most 2 MiB. Decode JSON escaping, append `data` as ASCII bytes. Keep revision, use received byte count as offset, and generate a new request ID each time. Compare assembled FNV-1a-32 with revision before parsing. Restart at 0 on report change or disconnection.
+
+## Terminal API
+
+USB uses the debug channel; LOCAL creates a private shell with caller permissions. Both are independent of the user ACM channel. Send a newline after commands and inspect output for results.
+
+### cb_debug_open
+
+```c
+int cb_debug_open(cb_t *host, const char *port, uint32_t baudrate);
+```
+
+Open a terminal. `port` may be NULL; USB also accepts `gser.0` / `bulk0`. `baudrate` is reserved.
+
+### cb_debug_close
+
+```c
+void cb_debug_close(cb_t *host);
+```
+
+Close this handle's terminal, retaining the control connection.
+
+### cb_debug_write
+
+```c
+int cb_debug_write(cb_t *host, const uint8_t *data, size_t size);
+```
+
+Queue `size` bytes; return 0 on success, `-ENODEV` if closed or `-EAGAIN` if full. `data` may be NULL when `size=0`.
+
+### cb_debug_read
+
+```c
+int cb_debug_read(cb_t *host, uint8_t *data, size_t size, int timeout_ms);
+```
+
+Return actual byte count, 0 on timeout or closure, or a negative error. timeout_ms=0 polls, positive limits waiting, negative waits for data or closure. Raw bytes may contain control sequences; add NUL yourself for strings.
+
+### cb_set_terminal_size
+
+```c
+int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t request_id);
+```
+
+Set cols columns and rows rows; result is asynchronous. Call on window resize.
+
+## Data structures and units
+
+### Configuration and events
+
+| Structure | Fields |
+| --- | --- |
+| `cb_config` | `control_port` optional: USB autodiscovers, LOCAL uses default socket; `control_baudrate` reserved and ignored; `callback` / `user` specify event callback |
+| `cb_video_config` | `callback` / `user` specify video callback |
+| `cb_event` | `type`, `request_id`, `result`, `enabled`, `payload` / `payload_size`, optional `text` |
+| `cb_device_config` | `valid_flags`、`frame_rate`、`imu_output_enabled`、`frame_rate_count`、`frame_rates[64]` |
+
+Event callback: `void(const cb_event*, void*)`; video callback: `void(const cb_video_frame*, void*)`. Check `CB_CONFIG_FRAME_RATE_VALID` / `CB_CONFIG_IMU_VALID` and iterate arrays only up to count.
+
+| `CB_EVENT_` suffix | Handling |
+| --- | --- |
+| `CONNECTED` / `DISCONNECTED` | Rebuild subscriptions / clear caches |
+| `RESULT` | Ordinary control result |
+| `METRICS` | System metrics JSON |
+| `IMU_STATUS` / `STREAM_STATUS` | IMU upload / capture state |
+| `ERROR` / `SENSOR_STATUS` | Error / sensor state |
+| `FRAME_META` / `IMU_BATCH` | Corresponding batch decoder |
+| `DEVICE_CONFIG` / `STEREO_STATUS` | Corresponding status decoder |
+| `DISPARITY` | Paired-frame decoder or getter |
+| `CALIBRATION_STATUS` | Status, operation result or report chunk JSON |
+| `CALIBRATION_PREVIEW` | Preview notification; payload has protocol header, retrieve JPEG with getter |
+
+### Video, IMU and depth
+
+| Structure | Fields and units |
+| --- | --- |
+| `cb_video_frame` | `jpeg` / `jpeg_size`, `sequence`, `timestamp_monotonic_ns`, `width` / `height`, `flags`, `exposure_us[2]` (left / right, microseconds) |
+| `cb_imu_sample` | `sequence`, `timestamp_monotonic_ns`, `accel[3]` (m/s2), `gyro[3]` (rad/s), `flags`; `temperature` reserved without valid value |
+| `cb_frame_meta` | `sequence`, `timestamp_monotonic_ns`, `payload_size`, `width` / `height` / `stride`, `format` / `flags`; no pixels |
+| `cb_stereo_mode` | `id`, `width` / `height`, `projection`, `max_fps`; `network_width` / `network_height` are compatibility fields |
+| `cb_stereo_status` | `flags`, `error` / `message`, `mode_id`, `focal_px`, `mode_count` / `modes[16]`, `projection`, `vertical_fov_deg`, `cy` (vertical principal point, pixels) |
+| `cb_disparity` | `generation`、`frame_id`、`timestamp_monotonic_ns`、`mode_id`、`width` / `height`、`focal_px`、`cx` / `cy`、`baseline_metres`、`disparity_format`、`projection`、`fy`、`vertical_fov_deg` |
+
+Check `CB_VIDEO_TIMESTAMP_VALID`, `CB_VIDEO_EXPOSURE_LEFT_VALID` and `CB_VIDEO_EXPOSURE_RIGHT_VALID` before using times and exposures. IMU data is in the sensor frame; apply calibration to transform to the camera frame.
+
+Flags `CB_STEREO_AVAILABLE`, `CB_STEREO_CALIBRATION_VALID`, `CB_STEREO_MODELS_VALID`, `CB_STEREO_ENABLED` may coexist. Projection is `CB_PERSPECTIVE` (0) or `CB_CYLINDRICAL` (1). `CB_DISPARITY_FP16` stores IEEE 754 binary16 bits.
+
+Each plane has width x height 16-bit elements; buffer macros allow 512 x 512. For perspective, `fx * B / d` gives optical-axis Z; cylindrical gives radial depth. `fy` means pixels or pixels per radian, respectively. Segment geometry caches on `generation` changes.
+
+### Poses and coordinate frames
+
+| Structure | Fields and units |
+| --- | --- |
+| `cb_slam_options` | `map_name`、`map_mode`、`dense_reconstruction` |
+| `cb_slam_pose` | `run_id`、`timestamp_monotonic_ns`、`frame_id`、`epoch`、`position[3]`（m）、`quaternion_xyzw[4]`（Hamilton）、`velocity[3]`（m/s） |
+| `cb_calibration_options` | `tag_rows` / `tag_cols`、`tag_size_metres`、`tag_spacing` |
+| `cb_calibration_preview` | `width` / `height`: preview dimensions; other fields: `camera_count`, `sequence`, `timestamp_monotonic_ns` |
+
+Depth XYZ is in the rectified left optical frame: X right, Y down, Z forward, metres. SLAM poses locate the device inertial reference frame in the map. Apply camera-to-device-inertial calibration, then the corresponding pose, to transform depth to map coordinates.
+
+### Elevator state
+
+After the [elevator switch](#cb_slam_set_elevator) is disabled, estimated position and velocity are retained and ordinary localization and mapping resume.
+
+SLAM JSON `state` may include these fields; skip those absent in older firmware:
+
+| Field | Meaning |
+| --- | --- |
+| `elevator_enabled` / `elevator_active` | Feature enabled / elevator processing active |
+| `elevator_options_pending` | Switch waiting for a frame boundary |
+| `elevator_phase` | `normal`、`armed`、`accelerating`、`cruising`、`braking`、`stopped` |
+| `elevator_displacement_m` / `elevator_velocity_m_s` / `elevator_acceleration_m_s2` | Trip displacement, vertical velocity and acceleration |
+| `elevator_height_stddev_m` / `elevator_completed_trips` | Height standard deviation / confirmed trips this run |
+| `elevator_mapping_paused` | Map insertion paused due to elevator state |
+
+`elevator_displacement_m` is one trip's vertical displacement; `cb_slam_pose.position` is device position in map coordinates.
+
+### Calibration noise units
+
+Static calibration, joint calibration and SLAM share YAML `calib_pro.imu.noise` parameters:
+
+| Field | Unit |
+| --- | --- |
+| `gyroscope_noise_density` | (rad/s)/√Hz |
+| `gyroscope_random_walk` | (rad/s)/√s |
+| `accelerometer_noise_density` | (m/s²)/√Hz |
+| `accelerometer_random_walk` | (m/s²)/√s |
+| `update_rate` | Hz |
+
+Noise density describes white noise; random walk describes bias random walk. Compare tools using the same data, definitions, units and per-axis or aggregate convention.
+
+## Version and license
+
+Current SDK version: `CB_SDK_VERSION = "1.0.0"`. Upgrade matching headers, implementation and firmware together and rebuild applications. Compatibility depends on versions and capabilities; query modes and capabilities through the API.
+
+First-party SDK and Viewer code uses Apache-2.0; see each package's `LICENSE`. Third-party components: `cambold_sdk/THIRD_PARTY.md`. Retain applicable licenses and copyright files in distributions.
+
+Site licenses: [Docsify](../assets/vendor/docsify/LICENSE), [Prism](../assets/vendor/prism/LICENSE). Maintenance: repository `docs/WIKI_MAINTENANCE.md`; screenshot provenance: [image sources](../assets/images/SOURCES.md).

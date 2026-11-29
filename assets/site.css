@@ -45,7 +45,10 @@ body { -webkit-font-smoothing: antialiased; }
 .feature p { margin: 0; color: #56707d; font-size: 14px; }
 .caption { margin-top: 7px; margin-bottom: 25px; color: #65808b; font-size: 12px !important; line-height: 1.65; }
 .doc-footer { display: flex; justify-content: space-between; gap: 15px; margin-top: 60px; padding-top: 18px; border-top: 1px solid #dfe8ed; color: #768b95; font-size: 12px; }
-.app-nav { font-size: 13px; }
+.app-nav { font-size: 13px; margin-right: 115px; }
+.wiki-language { position: fixed; z-index: 40; top: 13px; right: 20px; min-width: 76px; padding: 7px 12px; border: 1px solid #c8dadd; border-radius: 6px; background: #fff; color: #2856a8; font: 13px var(--font-family); cursor: pointer; }
+.wiki-language:hover { background: #edf3ff; }
+.wiki-language:focus-visible { outline: 2px solid var(--theme-color); outline-offset: 2px; }
 @media (max-width: 900px) { .feature-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 600px) { .markdown-section { padding: 30px 20px; } .feature-grid { grid-template-columns: 1fr; } .hero-lead { font-size: 17px !important; } .doc-footer { flex-direction: column; } }
 @media (max-width: 600px) {
@@ -53,7 +56,7 @@ body { -webkit-font-smoothing: antialiased; }
   .markdown-section table { display: block; max-width: 100%; overflow-x: auto; }
   .markdown-section td, .markdown-section th { min-width: 135px; }
 }
-@media print { .sidebar, .sidebar-toggle, .app-nav, .copy-code { display: none !important; } .content { margin: 0 !important; } .markdown-section { max-width: none; padding: 0; } .feature { break-inside: avoid; } }
+@media print { .sidebar, .sidebar-toggle, .app-nav, .copy-code, .wiki-language { display: none !important; } .content { margin: 0 !important; } .markdown-section { max-width: none; padding: 0; } .feature { break-inside: avoid; } }
 
 .markdown-section figure { margin: 24px 0; }
 .markdown-section code { overflow-wrap: anywhere; }
