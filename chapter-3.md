@@ -31,7 +31,7 @@ Wi-Fi 与蓝牙使用标准 Linux 网络和蓝牙接口。Type-C 的主机、显
 
 ### 准备源码和工具链
 
-1. 从 [CamBold SDK 仓库](https://github.com/camboldvision/cambold_sdk)下载源码。电脑端 Git、CMake 和 Ninja 的安装见[第一章](chapter-1.md#windows-源码编译)。
+1. 从 [CamBold SDK 仓库](https://github.com/camboldvision/cambold_sdk)下载源码。电脑端 Git、CMake 和 Ninja 的安装见[第一章](chapter-1.md#上位机源码编译)。
 2. 从 [Arm GNU-A 10.3-2021.07 官方下载页](https://developer.arm.com/downloads/-/gnu-a/10-3-2021-07)下载 **Windows 主机、AArch64 GNU/Linux 目标**的 `aarch64-none-linux-gnu` 工具包，解压到固定目录。
 3. 本节在 **Windows PowerShell** 执行。将 CMake、Ninja 所在目录加入当前终端的 `PATH`；如果按第一章默认位置安装 MSYS2，可以执行：
 

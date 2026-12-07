@@ -1,7 +1,6 @@
 # Chapter 2 - SDK development
 
-> [CamBold Viewer](https://github.com/camboldvision/cambold_viewer) provides a complete example of an SDK application.
-> For development with an AI coding tool, provide the [SDK](https://github.com/camboldvision/cambold_sdk), [Viewer](https://github.com/camboldvision/cambold_viewer) and [documentation](https://github.com/camboldvision/docs) repositories together with your requirements.
+[CamBold Viewer](https://github.com/camboldvision/cambold_viewer) demonstrates SDK connection, preview, SLAM, and calibration calls.
 
 ## Development options
 
@@ -90,6 +89,8 @@ struct State {
   std::map<uint64_t, int> results;
   cb_device_config config{};
   cb_stereo_status stereo{};
+  std::vector<cb_stereo_mode> modes;
+  std::vector<uint32_t> rates;
   bool have_config = false, have_stereo = false, collect_imu = false;
   std::vector<cb_imu_sample> imu;
 };
@@ -98,10 +99,19 @@ static void on_event(const cb_event *event, void *user) {
   std::lock_guard<std::mutex> guard(s.mutex);
   if (event->type == CB_EVENT_RESULT)
     s.results[event->request_id] = event->result;
-  else if (event->type == CB_EVENT_DEVICE_CONFIG)
+  else if (event->type == CB_EVENT_DEVICE_CONFIG) {
     s.have_config = cb_decode_device_config(event->payload, event->payload_size, &s.config) == 0;
-  else if (event->type == CB_EVENT_STEREO_STATUS)
+    if (s.have_config) {
+      s.rates.resize(s.config.frame_rate_count); size_t count = s.rates.size();
+      s.have_config = cb_decode_frame_rates(event->payload, event->payload_size, s.rates.data(), &count) == 0;
+    }
+  } else if (event->type == CB_EVENT_STEREO_STATUS) {
     s.have_stereo = cb_decode_stereo_status(event->payload, event->payload_size, &s.stereo) == 0;
+    if (s.have_stereo) {
+      s.modes.resize(s.stereo.mode_count); size_t count = s.modes.size();
+      s.have_stereo = cb_decode_stereo_modes(event->payload, event->payload_size, s.modes.data(), &count) == 0;
+    }
+  }
   else if (event->type == CB_EVENT_IMU_BATCH && s.collect_imu) {
     cb_imu_sample samples[64];
     size_t count = 64;
@@ -305,10 +315,10 @@ int main(int argc, char **argv) {
       std::lock_guard<std::mutex> lock(device.state.mutex);
       const auto &c = device.state.config; const auto &s = device.state.stereo;
       std::cout << "Connected\nfps=" << c.frame_rate << " imu=" << c.imu_output_enabled << " frame_rates=";
-      for (uint32_t i = 0; i < c.frame_rate_count; ++i) std::cout << c.frame_rates[i] << ' ';
+      for (uint32_t i = 0; i < c.frame_rate_count; ++i) std::cout << device.state.rates[i] << ' ';
       std::cout << "\nstereo_flags=" << s.flags << " focal_px=" << s.focal_px << " message=" << s.message << '\n';
       for (uint32_t i = 0; i < s.mode_count; ++i)
-        std::cout << "mode=" << s.modes[i].id << ' ' << s.modes[i].width << 'x' << s.modes[i].height << " max_fps=" << s.modes[i].max_fps << '\n';
+        std::cout << "mode=" << device.state.modes[i].id << ' ' << device.state.modes[i].width << 'x' << device.state.modes[i].height << " model_type=" << device.state.modes[i].model_type << " projection=" << device.state.modes[i].projection << " max_fps=" << device.state.modes[i].max_fps << '\n';
     } else if (action == "image") save_jpeg(argv[2]);
     else if (action == "imu") read_imu(device, argc > 2 ? std::max(1, std::min(60, std::stoi(argv[2]))) : 5);
     else save_depth(device, argv[2]);
@@ -481,6 +491,14 @@ int cb_decode_device_config(const uint8_t *payload, size_t payload_size, cb_devi
 
 Decode a configuration event. Read valid fields according to `valid_flags` and `frame_rate_count`.
 
+### cb_decode_frame_rates
+
+```c
+int cb_decode_frame_rates(const uint8_t *, size_t, uint32_t *rates, size_t *count);
+```
+
+Decode supported frame rates from a `CB_EVENT_DEVICE_CONFIG` payload. `count` is array capacity on input and actual count on success. A NULL or undersized array returns `-ENOSPC` and the required count.
+
 ### cb_set_imu_output
 
 ```c
@@ -578,7 +596,7 @@ Decode image metadata. `count` is element capacity on input and actual count on 
 
 ## Depth API
 
-Query status and select from `modes[]`. Stop SLAM and disable depth before changing geometry. Wait for success before enabling depth. See [Chapter 1](chapter-1.md#depth-and-point-clouds) for modes and frame-rate limits.
+Query depth status and decode supported presets with `cb_decode_stereo_modes()`. Select a `mode_id` by accuracy, resolution, and rate. Stop SLAM and disable depth before changing geometry, then wait for confirmation before enabling it. See [Chapter 1](chapter-1.md#depth-and-point-clouds) for modes and frame-rate limits.
 
 The paired getter retrieves **FP16 disparity** and the **RGB565 rectified left image** from the same frame:
 
@@ -590,11 +608,16 @@ The paired getter retrieves **FP16 disparity** and the **RGB565 rectified left i
 #include "cb_sdk.h"
 
 cb_disparity meta{};
-const size_t capacity = CB_MAX_DISPARITY_WIDTH * CB_MAX_DISPARITY_HEIGHT;
-std::vector<uint16_t> disparity(capacity), color(capacity);
+std::vector<uint16_t> disparity, color;
 uint64_t last_id = 0; // Retain this value; reset on reconnection.
 int rc = cb_get_disparity(camera, last_id, &meta,
     disparity.data(), disparity.size(), color.data(), color.size());
+if (rc == -ENOSPC) {
+    const size_t pixels = size_t(meta.width) * meta.height;
+    disparity.resize(pixels); color.resize(pixels);
+    rc = cb_get_disparity(camera, last_id, &meta,
+        disparity.data(), disparity.size(), color.data(), color.size());
+}
 if (rc == 0) {
     last_id = meta.frame_id;
     for (uint32_t v = 0; v < meta.height; ++v) {
@@ -630,6 +653,14 @@ int cb_decode_stereo_status(const uint8_t *, size_t, cb_stereo_status *);
 
 Decode depth status. Use `flags`, `error` and `message` to determine availability.
 
+### cb_decode_stereo_modes
+
+```c
+int cb_decode_stereo_modes(const uint8_t *, size_t, cb_stereo_mode *modes, size_t *count);
+```
+
+Decode the mode array from a `CB_EVENT_STEREO_STATUS` payload. `count` is array capacity on input and actual count on success. A NULL or undersized array returns `-ENOSPC` and the required count. Distinguish presets by `model_type`, dimensions, and `max_fps`; pass the device-reported `id` to configuration calls.
+
 ### cb_set_disparity_enabled
 
 ```c
@@ -637,6 +668,14 @@ int cb_set_disparity_enabled(cb_t *, int enable, uint64_t request_id);
 ```
 
 Nonzero `enable` subscribes to depth; 0 disables it. Confirm through the request result and depth status. Enabling adjusts and persists frame rate according to the mode limit.
+
+### cb_set_disparity_filter_enabled
+
+```c
+int cb_set_disparity_filter_enabled(cb_t *, int enable, uint64_t request_id);
+```
+
+Nonzero enables right-view visibility and occlusion filtering; 0 disables it. The setting can change during operation, is not written to EEPROM, and defaults to enabled at boot. Confirm the result through `CB_EVENT_RESULT` and inspect `CB_STEREO_FILTER_SUPPORTED` and `CB_STEREO_FILTER_ENABLED` in depth status.
 
 ### cb_set_disparity_config
 
@@ -662,7 +701,17 @@ int cb_set_disparity_config_with_cy(cb_t *, uint32_t mode_id, float focal_px,
                                    float cy, uint64_t request_id);
 ```
 
-Set projection, mode and output vertical principal point `cy`. `cy` is in pixels, positive downward, and finite; it may lie outside the image. Other requirements match `cb_set_disparity_config_ex`. Increasing `cy` reduces the lower scene included in the output. Confirm through `CB_EVENT_RESULT` and depth status. `cb_set_disparity_config` and `cb_set_disparity_config_ex` reset `cy` to `(output_height - 1) / 2`; use this API for a custom principal point.
+Set the vertical principal point `cy` for horizontal perspective mode, with `projection=CB_PERSPECTIVE`. `cy` is a finite pixel coordinate, positive downward, and may lie outside the image. Increasing it removes more of the lower scene. Configuration calls without an explicit principal point reset it to the output center. Use `with_cx` below for a custom vertical-cylindrical principal point.
+
+### cb_set_disparity_config_with_cx
+
+```c
+int cb_set_disparity_config_with_cx(cb_t *, uint32_t mode_id, float focal_px,
+                                   uint32_t projection, float vertical_fov_deg,
+                                   float cx, uint64_t request_id);
+```
+
+Set horizontal principal point `cx` for vertical cylindrical mode, with `projection=CB_CYLINDRICAL`. `cx` is a finite pixel coordinate in the output grid before display rotation. The Y principal point stays at `(output_height - 1) / 2`; `vertical_fov_deg` sets the angular Y scale. Stop SLAM and disable depth before changing it, then confirm through the request result and status.
 
 ### cb_get_disparity
 
@@ -946,7 +995,7 @@ Set cols columns and rows rows; result is asynchronous. Call on window resize.
 | `cb_config` | `control_port` optional: USB autodiscovers, LOCAL uses default socket; `control_baudrate` reserved and ignored; `callback` / `user` specify event callback |
 | `cb_video_config` | `callback` / `user` specify video callback |
 | `cb_event` | `type`, `request_id`, `result`, `enabled`, `payload` / `payload_size`, optional `text` |
-| `cb_device_config` | `valid_flags`、`frame_rate`、`imu_output_enabled`、`frame_rate_count`、`frame_rates[64]` |
+| `cb_device_config` | `valid_flags`, `frame_rate`, `imu_output_enabled`, `frame_rate_count` |
 
 Event callback: `void(const cb_event*, void*)`; video callback: `void(const cb_video_frame*, void*)`. Check `CB_CONFIG_FRAME_RATE_VALID` / `CB_CONFIG_IMU_VALID` and iterate arrays only up to count.
 
@@ -970,23 +1019,26 @@ Event callback: `void(const cb_event*, void*)`; video callback: `void(const cb_v
 | `cb_video_frame` | `jpeg` / `jpeg_size`, `sequence`, `timestamp_monotonic_ns`, `width` / `height`, `flags`, `exposure_us[2]` (left / right, microseconds) |
 | `cb_imu_sample` | `sequence`, `timestamp_monotonic_ns`, `accel[3]` (m/s2), `gyro[3]` (rad/s), `flags`; `temperature` reserved without valid value |
 | `cb_frame_meta` | `sequence`, `timestamp_monotonic_ns`, `payload_size`, `width` / `height` / `stride`, `format` / `flags`; no pixels |
-| `cb_stereo_mode` | `id`, `width` / `height`, `projection`, `max_fps`; `network_width` / `network_height` are compatibility fields |
-| `cb_stereo_status` | `flags`, `error` / `message`, `mode_id`, `focal_px`, `mode_count` / `modes[16]`, `projection`, `vertical_fov_deg`, `cy` (vertical principal point, pixels) |
-| `cb_disparity` | `generation`、`frame_id`、`timestamp_monotonic_ns`、`mode_id`、`width` / `height`、`focal_px`、`cx` / `cy`、`baseline_metres`、`disparity_format`、`projection`、`fy`、`vertical_fov_deg` |
+| `cb_stereo_mode` | `id`, `width` / `height`, `projection`, `max_fps`, `model_type`; `network_width` / `network_height` describe network input dimensions |
+| `cb_stereo_status` | `flags`, `error` / `message`, `mode_id`, `mode_count`, `projection`, `focal_px`, `cx` / `cy`, `vertical_fov_deg`, `maximum_disparity`, `saved_views[2]` |
+| `cb_stereo_view_settings` | `mode_id`, `focal_px`, `principal`, `vertical_fov_deg`; `principal` means `cy` in horizontal mode and `cx` in vertical mode |
+| `cb_disparity` | `generation`, `frame_id`, `timestamp_monotonic_ns`, `mode_id`, `width` / `height`, `focal_px`, `cx` / `cy`, `baseline_metres`, `disparity_format`, `projection`, `fy`, `vertical_fov_deg` |
 
 Check `CB_VIDEO_TIMESTAMP_VALID`, `CB_VIDEO_EXPOSURE_LEFT_VALID` and `CB_VIDEO_EXPOSURE_RIGHT_VALID` before using times and exposures. IMU data is in the sensor frame; apply calibration to transform to the camera frame.
 
-Flags `CB_STEREO_AVAILABLE`, `CB_STEREO_CALIBRATION_VALID`, `CB_STEREO_MODELS_VALID`, `CB_STEREO_ENABLED` may coexist. Projection is `CB_PERSPECTIVE` (0) or `CB_CYLINDRICAL` (1). `CB_DISPARITY_FP16` stores IEEE 754 binary16 bits.
+Flags `CB_STEREO_AVAILABLE`, `CB_STEREO_CALIBRATION_VALID`, `CB_STEREO_MODELS_VALID`, `CB_STEREO_ENABLED`, `CB_STEREO_FILTER_SUPPORTED`, and `CB_STEREO_FILTER_ENABLED` may coexist. Projection is `CB_PERSPECTIVE` (0) or `CB_CYLINDRICAL` (1). `CB_DISPARITY_FP16` stores IEEE 754 binary16 bits.
 
-Each plane has width x height 16-bit elements; buffer macros allow 512 x 512. For perspective, `fx * B / d` gives optical-axis Z; cylindrical gives radial depth. `fy` means pixels or pixels per radian, respectively. Segment geometry caches on `generation` changes.
+`model_type` is `CB_STEREO_MODEL_STANDARD`, `CB_STEREO_MODEL_HIGH_ACCURACY`, or `CB_STEREO_MODEL_UNSPECIFIED` when not reported. `saved_views[0]` and `[1]` hold saved horizontal and vertical settings.
+
+Allocate each plane as `width × height` 16-bit elements from frame metadata. For perspective, `fx * B / d` gives optical-axis Z; for cylindrical projection it gives the cylinder radius. `fy` means pixels or pixels per radian, respectively. Refresh geometry caches when `generation` changes.
 
 ### Poses and coordinate frames
 
 | Structure | Fields and units |
 | --- | --- |
-| `cb_slam_options` | `map_name`、`map_mode`、`dense_reconstruction` |
-| `cb_slam_pose` | `run_id`、`timestamp_monotonic_ns`、`frame_id`、`epoch`、`position[3]`（m）、`quaternion_xyzw[4]`（Hamilton）、`velocity[3]`（m/s） |
-| `cb_calibration_options` | `tag_rows` / `tag_cols`、`tag_size_metres`、`tag_spacing` |
+| `cb_slam_options` | `map_name`, `map_mode`, `dense_reconstruction` |
+| `cb_slam_pose` | `run_id`, `timestamp_monotonic_ns`, `frame_id`, `epoch`, `position[3]` (m), `quaternion_xyzw[4]` (Hamilton), `velocity[3]` (m/s) |
+| `cb_calibration_options` | `tag_rows` / `tag_cols`, `tag_size_metres`, `tag_spacing` |
 | `cb_calibration_preview` | `width` / `height`: preview dimensions; other fields: `camera_count`, `sequence`, `timestamp_monotonic_ns` |
 
 Depth XYZ is in the rectified left optical frame: X right, Y down, Z forward, metres. SLAM poses locate the device inertial reference frame in the map. Apply camera-to-device-inertial calibration, then the corresponding pose, to transform depth to map coordinates.
@@ -1001,7 +1053,7 @@ SLAM JSON `state` may include these fields; skip those absent in older firmware:
 | --- | --- |
 | `elevator_enabled` / `elevator_active` | Feature enabled / elevator processing active |
 | `elevator_options_pending` | Switch waiting for a frame boundary |
-| `elevator_phase` | `normal`、`armed`、`accelerating`、`cruising`、`braking`、`stopped` |
+| `elevator_phase` | `normal`, `armed`, `accelerating`, `cruising`, `braking`, `stopped` |
 | `elevator_displacement_m` / `elevator_velocity_m_s` / `elevator_acceleration_m_s2` | Trip displacement, vertical velocity and acceleration |
 | `elevator_height_stddev_m` / `elevator_completed_trips` | Height standard deviation / confirmed trips this run |
 | `elevator_mapping_paused` | Map insertion paused due to elevator state |
@@ -1028,4 +1080,4 @@ Current SDK version: `CB_SDK_VERSION = "1.0.0"`. Upgrade matching headers, imple
 
 First-party SDK and Viewer code uses Apache-2.0; see each package's `LICENSE`. Third-party components: `cambold_sdk/THIRD_PARTY.md`. Retain applicable licenses and copyright files in distributions.
 
-Site licenses: [Docsify](../assets/vendor/docsify/LICENSE), [Prism](../assets/vendor/prism/LICENSE). Maintenance: repository `docs/WIKI_MAINTENANCE.md`; screenshot provenance: [image sources](../assets/images/SOURCES.md).
+Site licenses: [Docsify](../assets/vendor/docsify/LICENSE), [Prism](../assets/vendor/prism/LICENSE). Maintenance: repository `docs/WIKI_MAINTENANCE.md`.

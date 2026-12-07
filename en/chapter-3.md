@@ -204,6 +204,25 @@ sudo i2ctransfer -y 2 w1@0x48 0x00 r1
 | `/data/share/calibration/` | Detailed reports; back up with matching YAML |
 | `/data/share/camera_imu_calibration.previous.yaml` | Calibration before the latest save |
 
+## Services and logs
+
+| Service | Function |
+| --- | --- |
+| `stereo-imu-capture.service` | Camera/IMU capture, depth processing, SDK transport |
+| `cambold_calibration.service` | Static IMU and joint camera–IMU calibration |
+| `cambold_slam.service` | Localization, mapping, and map management |
+
+Check service state and records from the current boot in the camera terminal:
+
+```bash
+systemctl status stereo-imu-capture.service cambold_calibration.service cambold_slam.service --no-pager
+sudo journalctl -u stereo-imu-capture.service -u cambold_calibration.service -u cambold_slam.service -b -n 100 --no-pager
+```
+
+Query algorithm state and task errors through Viewer or the SDK. Service records show process startup, exit, and restarts.
+
+Before updating on-device applications, stop and save SLAM and finish calibration and recording. Replace programs, configuration, and models using the matching update package. Model directories contain indexes and shared data files; copy the complete set. Restart the affected service and check images, connection, and task state.
+
 ## Troubleshooting records
 
 Firmware with diagnostic components can export records:

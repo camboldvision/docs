@@ -1,7 +1,6 @@
 # 第二章 · SDK 开发
 
-> 最佳的 SDK 学习方式是直接参考[CamBold Viewer](https://github.com/camboldvision/cambold_viewer)的实现。
-> 最简单的开发方式是直接将[CamBold SDK](https://github.com/camboldvision/cambold_sdk)，[CamBold Viewer](https://github.com/camboldvision/cambold_viewer)，[Docs](https://github.com/camboldvision/docs)全部输给AI编程工具，然后向AI提出需求。
+[CamBold Viewer](https://github.com/camboldvision/cambold_viewer) 展示了 SDK 的连接、预览、SLAM 和标定调用。
 
 ## 开发方式
 
@@ -18,7 +17,7 @@
 
 ### SDK 自带示例
 
-SDK 源码从 [camboldvision/cambold_sdk](https://github.com/camboldvision/cambold_sdk) 下载。Windows 编译环境、终端选择和源码下载方法见[第一章](chapter-1.md#windows-源码编译)。以下在包含 `cambold_sdk` 的工作目录执行，Windows 使用 **MSYS2 UCRT64**；Linux / macOS 使用本机终端。
+SDK 源码从 [camboldvision/cambold_sdk](https://github.com/camboldvision/cambold_sdk) 下载。Windows 编译环境、终端选择和源码下载方法见[第一章](chapter-1.md#上位机源码编译)。以下在包含 `cambold_sdk` 的工作目录执行，Windows 使用 **MSYS2 UCRT64**；Linux / macOS 使用本机终端。
 
 ```bash
 cmake -S cambold_sdk -B build/sdk-usb -G Ninja -DCB_SDK_BACKEND=USB -DCB_SDK_BUILD_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
@@ -90,6 +89,8 @@ struct State {
   std::map<uint64_t, int> results;
   cb_device_config config{};
   cb_stereo_status stereo{};
+  std::vector<cb_stereo_mode> modes;
+  std::vector<uint32_t> rates;
   bool have_config = false, have_stereo = false, collect_imu = false;
   std::vector<cb_imu_sample> imu;
 };
@@ -98,10 +99,19 @@ static void on_event(const cb_event *event, void *user) {
   std::lock_guard<std::mutex> guard(s.mutex);
   if (event->type == CB_EVENT_RESULT)
     s.results[event->request_id] = event->result;
-  else if (event->type == CB_EVENT_DEVICE_CONFIG)
+  else if (event->type == CB_EVENT_DEVICE_CONFIG) {
     s.have_config = cb_decode_device_config(event->payload, event->payload_size, &s.config) == 0;
-  else if (event->type == CB_EVENT_STEREO_STATUS)
+    if (s.have_config) {
+      s.rates.resize(s.config.frame_rate_count); size_t count = s.rates.size();
+      s.have_config = cb_decode_frame_rates(event->payload, event->payload_size, s.rates.data(), &count) == 0;
+    }
+  } else if (event->type == CB_EVENT_STEREO_STATUS) {
     s.have_stereo = cb_decode_stereo_status(event->payload, event->payload_size, &s.stereo) == 0;
+    if (s.have_stereo) {
+      s.modes.resize(s.stereo.mode_count); size_t count = s.modes.size();
+      s.have_stereo = cb_decode_stereo_modes(event->payload, event->payload_size, s.modes.data(), &count) == 0;
+    }
+  }
   else if (event->type == CB_EVENT_IMU_BATCH && s.collect_imu) {
     cb_imu_sample samples[64];
     size_t count = 64;
@@ -305,10 +315,10 @@ int main(int argc, char **argv) {
       std::lock_guard<std::mutex> lock(device.state.mutex);
       const auto &c = device.state.config; const auto &s = device.state.stereo;
       std::cout << "Connected\nfps=" << c.frame_rate << " imu=" << c.imu_output_enabled << " frame_rates=";
-      for (uint32_t i = 0; i < c.frame_rate_count; ++i) std::cout << c.frame_rates[i] << ' ';
+      for (uint32_t i = 0; i < c.frame_rate_count; ++i) std::cout << device.state.rates[i] << ' ';
       std::cout << "\nstereo_flags=" << s.flags << " focal_px=" << s.focal_px << " message=" << s.message << '\n';
       for (uint32_t i = 0; i < s.mode_count; ++i)
-        std::cout << "mode=" << s.modes[i].id << ' ' << s.modes[i].width << 'x' << s.modes[i].height << " max_fps=" << s.modes[i].max_fps << '\n';
+        std::cout << "mode=" << device.state.modes[i].id << ' ' << device.state.modes[i].width << 'x' << device.state.modes[i].height << " model_type=" << device.state.modes[i].model_type << " projection=" << device.state.modes[i].projection << " max_fps=" << device.state.modes[i].max_fps << '\n';
     } else if (action == "image") save_jpeg(argv[2]);
     else if (action == "imu") read_imu(device, argc > 2 ? std::max(1, std::min(60, std::stoi(argv[2]))) : 5);
     else save_depth(device, argv[2]);
@@ -481,6 +491,14 @@ int cb_decode_device_config(const uint8_t *payload, size_t payload_size, cb_devi
 
 解码配置事件，成功填充输出；按 `valid_flags` 和 `frame_rate_count` 读取有效字段。
 
+### cb_decode_frame_rates
+
+```c
+int cb_decode_frame_rates(const uint8_t *, size_t, uint32_t *rates, size_t *count);
+```
+
+从 `CB_EVENT_DEVICE_CONFIG` 的 payload 读取支持的帧率。`count` 输入数组容量，输出实际数量；数组为空或容量不足时返回 `-ENOSPC` 并回填所需数量。
+
 ### cb_set_imu_output
 
 ```c
@@ -578,7 +596,7 @@ int cb_decode_frame_meta(const uint8_t *payload, size_t payload_size, cb_frame_m
 
 ## 深度 API
 
-查询状态、从 `modes[]` 选择模式后，停止 SLAM 并关闭深度，再修改几何参数。等待请求成功后开启深度。模式及降帧规则见[第一章](chapter-1.md#深度与点云)。
+先查询深度状态，通过 `cb_decode_stereo_modes()` 读取设备支持的档位。按精度、分辨率和帧率选择 `mode_id`，停止 SLAM 并关闭深度后修改几何参数，等待确认再开启。模式及帧率规则见[第一章](chapter-1.md#深度与点云)。
 
 应用可通过配对 getter 一次获取同帧的 **FP16 视差**和 **RGB565 校正左图**：
 
@@ -590,11 +608,16 @@ int cb_decode_frame_meta(const uint8_t *payload, size_t payload_size, cb_frame_m
 #include "cb_sdk.h"
 
 cb_disparity meta{};
-const size_t capacity = CB_MAX_DISPARITY_WIDTH * CB_MAX_DISPARITY_HEIGHT;
-std::vector<uint16_t> disparity(capacity), color(capacity);
+std::vector<uint16_t> disparity, color;
 uint64_t last_id = 0; // 应用保留此值，重连时清零
 int rc = cb_get_disparity(camera, last_id, &meta,
     disparity.data(), disparity.size(), color.data(), color.size());
+if (rc == -ENOSPC) {
+    const size_t pixels = size_t(meta.width) * meta.height;
+    disparity.resize(pixels); color.resize(pixels);
+    rc = cb_get_disparity(camera, last_id, &meta,
+        disparity.data(), disparity.size(), color.data(), color.size());
+}
 if (rc == 0) {
     last_id = meta.frame_id;
     for (uint32_t v = 0; v < meta.height; ++v) {
@@ -630,6 +653,14 @@ int cb_decode_stereo_status(const uint8_t *, size_t, cb_stereo_status *);
 
 解码深度状态；用 `flags`、`error` 和 `message` 判断可用性。
 
+### cb_decode_stereo_modes
+
+```c
+int cb_decode_stereo_modes(const uint8_t *, size_t, cb_stereo_mode *modes, size_t *count);
+```
+
+从 `CB_EVENT_STEREO_STATUS` 的 payload 读取模式数组。`count` 输入数组容量，成功后输出实际数量；数组为空或容量不足时返回 `-ENOSPC` 并回填所需数量。按 `model_type`、宽高和 `max_fps` 区分档位，向配置接口传入设备返回的 `id`。
+
 ### cb_set_disparity_enabled
 
 ```c
@@ -637,6 +668,14 @@ int cb_set_disparity_enabled(cb_t *, int enable, uint64_t request_id);
 ```
 
 `enable` 非零时订阅深度，为 0 时关闭。应用通过请求结果与深度状态确认生效。开启时会按档位上限调整并保存帧率。
+
+### cb_set_disparity_filter_enabled
+
+```c
+int cb_set_disparity_filter_enabled(cb_t *, int enable, uint64_t request_id);
+```
+
+非零时开启右目可见性与遮挡过滤，为 0 时关闭。支持运行中切换，不写入 EEPROM；开机默认开启。通过 `CB_EVENT_RESULT` 确认请求结果，并检查深度状态中的 `CB_STEREO_FILTER_SUPPORTED` 和 `CB_STEREO_FILTER_ENABLED`。
 
 ### cb_set_disparity_config
 
@@ -662,7 +701,17 @@ int cb_set_disparity_config_with_cy(cb_t *, uint32_t mode_id, float focal_px,
                                    float cy, uint64_t request_id);
 ```
 
-设置投影、模式和输出图像的纵向光心 `cy`。`cy` 的单位为像素，向下为正，须为有限值，可位于图像范围之外。其余参数要求与 `cb_set_disparity_config_ex` 相同。增大 `cy` 可减少输出中下方场景的范围。完成状态通过 `CB_EVENT_RESULT` 与深度状态确认。`cb_set_disparity_config` 和 `cb_set_disparity_config_ex` 会将 `cy` 恢复为 `(output_height - 1) / 2`，自定义光心应使用本接口。
+设置水平针孔模式的纵向光心 `cy`，`projection` 传 `CB_PERSPECTIVE`。`cy` 为有限像素坐标，向下为正，可位于图像范围之外；增大可减少下方场景范围。未显式指定光心的配置接口将光心恢复到输出中心。竖直圆柱模式的自定义光心使用下节的 `with_cx` 接口。
+
+### cb_set_disparity_config_with_cx
+
+```c
+int cb_set_disparity_config_with_cx(cb_t *, uint32_t mode_id, float focal_px,
+                                   uint32_t projection, float vertical_fov_deg,
+                                   float cx, uint64_t request_id);
+```
+
+设置竖直圆柱模式的水平光心 `cx`，`projection` 传 `CB_CYLINDRICAL`。`cx` 为显示旋转前输出网格中的有限像素坐标；纵向光心保持 `(output_height - 1) / 2`，纵向角度比例由 `vertical_fov_deg` 决定。修改前停止 SLAM 并关闭深度，通过请求结果和状态确认生效。
 
 ### cb_get_disparity
 
@@ -946,7 +995,7 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 | `cb_config` | `control_port` 可空，USB 自动发现、LOCAL 默认本地 socket；`control_baudrate` 保留忽略；`callback` 与 `user` 指定事件回调 |
 | `cb_video_config` | `callback` 与 `user` 指定视频回调 |
 | `cb_event` | `type`、`request_id`、`result`、`enabled`、`payload` / `payload_size`、可空 `text` |
-| `cb_device_config` | `valid_flags`、`frame_rate`、`imu_output_enabled`、`frame_rate_count`、`frame_rates[64]` |
+| `cb_device_config` | `valid_flags`、`frame_rate`、`imu_output_enabled`、`frame_rate_count` |
 
 事件回调签名为 `void(const cb_event*, void*)`，视频回调为 `void(const cb_video_frame*, void*)`。设备配置按 `CB_CONFIG_FRAME_RATE_VALID` / `CB_CONFIG_IMU_VALID` 判断有效字段，数组只遍历 count 项。
 
@@ -970,15 +1019,18 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 | `cb_video_frame` | `jpeg` / `jpeg_size`、`sequence`、`timestamp_monotonic_ns`、`width` / `height`、`flags`、`exposure_us[2]`（左 / 右，µs） |
 | `cb_imu_sample` | `sequence`、`timestamp_monotonic_ns`、`accel[3]`（m/s²）、`gyro[3]`（rad/s）、`flags`；`temperature` 当前保留无有效值 |
 | `cb_frame_meta` | `sequence`、`timestamp_monotonic_ns`、`payload_size`、`width` / `height` / `stride`、`format` / `flags`，不含像素 |
-| `cb_stereo_mode` | `id`、`width` / `height`、`projection`、`max_fps`；`network_width` / `network_height` 为兼容字段 |
-| `cb_stereo_status` | `flags`、`error` / `message`、`mode_id`、`focal_px`、`mode_count` / `modes[16]`、`projection`、`vertical_fov_deg`、`cy`（输出纵向光心，像素） |
+| `cb_stereo_mode` | `id`、`width` / `height`、`projection`、`max_fps`、`model_type`；`network_width` / `network_height` 为网络输入尺寸 |
+| `cb_stereo_status` | `flags`、`error` / `message`、`mode_id`、`mode_count`、`projection`、`focal_px`、`cx` / `cy`、`vertical_fov_deg`、`maximum_disparity`、`saved_views[2]` |
+| `cb_stereo_view_settings` | `mode_id`、`focal_px`、`principal`、`vertical_fov_deg`；`principal` 在水平模式为 `cy`，竖直模式为 `cx` |
 | `cb_disparity` | `generation`、`frame_id`、`timestamp_monotonic_ns`、`mode_id`、`width` / `height`、`focal_px`、`cx` / `cy`、`baseline_metres`、`disparity_format`、`projection`、`fy`、`vertical_fov_deg` |
 
 视频时间与曝光需分别检查 `CB_VIDEO_TIMESTAMP_VALID`、`CB_VIDEO_EXPOSURE_LEFT_VALID`、`CB_VIDEO_EXPOSURE_RIGHT_VALID`。IMU 在传感器坐标系，转到相机时应用对应标定。
 
-深度状态标志为 `CB_STEREO_AVAILABLE`、`CB_STEREO_CALIBRATION_VALID`、`CB_STEREO_MODELS_VALID`、`CB_STEREO_ENABLED`，可同时置位。投影为 `CB_PERSPECTIVE`（0）或 `CB_CYLINDRICAL`（1）；`CB_DISPARITY_FP16` 保存 IEEE 754 binary16 位模式。
+深度状态标志包括 `CB_STEREO_AVAILABLE`、`CB_STEREO_CALIBRATION_VALID`、`CB_STEREO_MODELS_VALID`、`CB_STEREO_ENABLED`、`CB_STEREO_FILTER_SUPPORTED` 和 `CB_STEREO_FILTER_ENABLED`，可同时置位。投影为 `CB_PERSPECTIVE`（0）或 `CB_CYLINDRICAL`（1）；`CB_DISPARITY_FP16` 保存 IEEE 754 binary16 位模式。
 
-两个平面均为 width × height 个 16 位元素，缓冲上界宏为 512 × 512。针孔时 `fx × B / d` 为光轴 Z，圆柱时为径向深度，`fy` 分别表示像素焦距或像素 / 弧度。`generation` 变化时分段处理几何缓存。
+`model_type` 为 `CB_STEREO_MODEL_STANDARD`（普通精度）、`CB_STEREO_MODEL_HIGH_ACCURACY`（高精度）或 `CB_STEREO_MODEL_UNSPECIFIED`（设备未报告）。`saved_views[0]` 和 `[1]` 分别表示水平与竖直模式保存的参数。
+
+两个平面各含 `width × height` 个 16 位元素，按帧元数据分配缓冲区。针孔模式中 `fx × B / d` 为光轴 Z，圆柱模式中为柱面半径；`fy` 分别表示像素焦距或像素 / 弧度。`generation` 变化时更新几何缓存。
 
 ### 位姿与坐标系
 
@@ -1028,4 +1080,4 @@ SDK 当前版本宏为 `CB_SDK_VERSION = "1.0.0"`。升级时使用配套的头�
 
 SDK 和 Viewer 第一方代码采用 Apache-2.0，完整许可分别见源码包 `LICENSE`，第三方组件见 `cambold_sdk/THIRD_PARTY.md`。分发时保留所含组件的许可与版权文件。
 
-站点组件许可：[Docsify](assets/vendor/docsify/LICENSE)、[Prism](assets/vendor/prism/LICENSE)。文档维护见项目 `docs/WIKI_MAINTENANCE.md`，截图来源见[素材说明](assets/images/SOURCES.md)。
+站点组件许可：[Docsify](assets/vendor/docsify/LICENSE)、[Prism](assets/vendor/prism/LICENSE)。文档维护见项目 `docs/WIKI_MAINTENANCE.md`。

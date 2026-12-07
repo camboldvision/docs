@@ -62,7 +62,7 @@
         return content;
       });
       hook.afterEach(html => html + '<footer class="doc-footer">CamBold · ' +
-        text('用户与开发者文档', 'User and Developer Documentation') + '<span>2026-11-29</span></footer>');
+        text('用户与开发者文档', 'User and Developer Documentation') + '<span>2026-12-07</span></footer>');
       hook.doneEach(() => {
         updateLanguage();
         document.querySelectorAll('.markdown-section pre').forEach(pre => {

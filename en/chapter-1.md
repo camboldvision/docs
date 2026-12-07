@@ -9,7 +9,7 @@ connector orientation, and mechanical dimensions are on the [home page](README.m
 Use a 64-bit Windows 10 or 11 computer, the camera, and a USB data cable. For the
 first connection, use the supplied short cable and connect directly to the computer.
 
-> The supplied cable is USB 3.0. USB 2.0 data cables are also supported.
+The supplied cable supports USB 3.0. USB 2.0 data cables are also supported.
 
 The camera accepts **5 V only**; use a supply capable of at least **2 A**. USB
 carries both power and data. If it repeatedly disconnects or re-enumerates, check
@@ -39,8 +39,7 @@ is a single executable: no extraction or installation is required.
    language button changes all pages and reports and saves the selection for
    future launches. Use the Chinese-language button to switch back.
 
-Viewer uses Microsoft Edge WebView2. If the runtime is missing or the window is
-blank, install the **Evergreen Runtime** from
+Viewer uses Microsoft Edge WebView2. If the runtime is missing, install the **Evergreen Runtime** from
 [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/),
 then reopen Viewer.
 
@@ -109,39 +108,40 @@ and baseline determine distance; valid pixels can then form a 3D point cloud.
 1. Open the depth settings on the Camera page. Stop and save active SLAM or
    calibration tasks before changing geometry, and disable depth first.
 2. Select **Camera use**. With lenses side by side, choose **Horizontal · Perspective**.
-3. Choose a supported **Aspect / resolution**. The current preset is suitable for a first test.
-4. Adjust **Horizontal focal (px)** and **Principal point cy (px)** if needed.
-   Horizontal principal point `cx` is fixed at half the image width. Click **Apply**
-   and wait for camera confirmation.
+3. Choose accuracy and resolution under **Aspect / resolution**; each entry shows its maximum rate.
+4. In horizontal mode, adjust **Horizontal focal (px)** and **Principal point cy (px)**.
+   In vertical mode, use horizontal focal length, **Principal point cx (px)**, and
+   **Vertical FOV (°)**. Click **Apply** and wait for camera confirmation.
 5. Click **Enable disparity** and check rectified color, disparity, cloud, and actual rate.
 6. Click **Disable disparity** to stop depth.
 
 ![Depth settings and displays](../assets/images/viewer-depth.png)
 
-Depth is computed on the camera and requires valid calibration and a depth model.
-If either is missing or invalid, follow the reported error to check the files.
+Depth is computed on the camera and requires valid calibration and model files.
+Presets differ by accuracy class, resolution, and maximum rate; see the
+[home page](README.md#depth-output-presets) for the full list.
 
 ### Geometry settings
 
 | Setting | Meaning |
 | --- | --- |
-| Camera use | Horizontal perspective uses a pinhole projection. Vertical cylindrical places the left camera above the right and rotates preview 90°. |
-| Aspect / resolution | Rectified/disparity width × height; supported modes and maximum rates come from the device. |
-| Focal length (px) | Output-image focal length. Smaller values generally widen the view; larger values narrow it. Areas outside lens coverage remain invalid. |
-| Principal point cy (px) | Vertical output principal point, increasing downward. Increasing `cy` removes more of the lower scene, such as a fixed vehicle body. |
-| Vertical FOV (°) | Cylindrical vertical field of view, 30°–180°. |
+| Camera use | Horizontal perspective places the lenses side by side. Vertical cylindrical places the left camera above the right; Viewer rotates the preview 90°. |
+| Aspect / resolution | Rectified/disparity width × height, with accuracy class and maximum rate shown in each entry. |
+| Horizontal focal (px) | Output `fx`. Horizontal mode uses `fy = fx`; vertical mode derives its angular Y scale from FOV. |
+| Principal point cy (px) | Horizontal mode, positive downward. Increasing `cy` removes more of the lower scene; `cx` stays at `(width - 1) / 2`. |
+| Principal point cx (px) | Vertical mode, in the output grid before display rotation. The Y principal point stays at `(height - 1) / 2`. |
+| Vertical FOV (°) | Vertical cylindrical mode, 30°–180°. |
 
-Each depth mode has a frame-rate limit. Enabling it reduces and saves a higher
-camera rate to that limit; an already lower rate stays unchanged. Disabling depth
-does not restore the previous rate automatically. Change it in the top bar.
+Horizontal and vertical modes save resolution, focal length, principal point, and FOV independently. Switching restores the corresponding settings.
 
-Geometry defines image/cloud coordinates. Keep the map's geometry when resuming
-mapping or localizing.
+Enabling depth reduces and saves a higher camera rate to the preset limit; a lower rate stays unchanged. After disabling depth, use the top bar to select another rate.
+
+**Disparity filtering** rejects matches outside the right camera's view or at occlusions. It can be switched during operation, defaults to enabled at boot, and is stored only in memory.
 
 ### Measurement and 3D controls
 
-The fixed disparity color scale is **0–192 px: red is near, blue is far; 192 px and
-above are red. Black indicates invalid disparity.**
+In the disparity image, **red is near, blue is far, and black is invalid**.
+The device reports the color-scale limit, which is shown in the interface.
 
 Hover over rectified color or disparity to display synchronized crosshairs and
 metric readouts in both images. Perspective depth is along the optical axis;
@@ -155,7 +155,7 @@ boundaries, and distant objects can produce missing or inaccurate depth.
 | Right / middle / Shift + left drag | Pan at the picked point's depth so the selected surface follows the mouse |
 | Scroll | Fine zoom |
 | Reset view | Restore the initial view |
-| Depth limit (m) | Maximum displayed distance |
+| Depth limit (m) | Point-cloud display limit, **5 m** by default; adjustable |
 
 If no valid point is selected, the current viewing center is used.
 
@@ -165,8 +165,9 @@ If no valid point is selected, the current viewing center is used.
 pose while moving and combines observations in one coordinate frame. Maps can
 be saved and loaded; their default location is `/data/share`.
 
-For a first test, use a short, well-lit indoor route with visible texture. Create
-a map, save it, then load it for localization.
+New maps use the current projection, resolution, frame rate, focal length, and
+principal point. Configure these on the Camera page before starting. For a first
+test, use a short, well-lit indoor route with visible texture.
 
 ### Create a map
 
@@ -418,10 +419,10 @@ MTP is also available for direct file transfers.
 
 ### Configuration files
 
-Frame rate and depth geometry persist in `/data/eeprom/camera_config.json`;
-calibration is `camera_imu_calibration.yaml` in the same directory. Wait for write
-confirmation after changes. Applications control IMU upload, depth subscriptions,
-and SLAM state.
+Frame rate, active projection, and the separate depth settings for both projections
+persist in `/data/eeprom/camera_config.json`. Calibration is stored as
+`camera_imu_calibration.yaml` in the same directory. Wait for write confirmation.
+Disparity filtering, the elevator switch, and data subscriptions are runtime controls.
 
 The **16 KiB EEPROM** stores device parameters. Calibration belongs to a specific
 camera; record its device identity when backing up. In the camera terminal:
@@ -607,6 +608,7 @@ capture and can re-enumerate after release. SSH/SCP remain alternatives.
 | Depth Apply fails / camera busy | Stop and save SLAM, disable depth, leave calibration, then apply. Check calibration, EEPROM, and logs if it persists. |
 | Raw image works; rectified/cloud views are empty | Check depth enable, calibration/model availability, and valid scene disparity. |
 | Large calibration errors | Check target size, focus, sharpness, glare, coverage, multi-axis motion, and error frames in the report. |
+| Viewer turns white or reports out of memory after extended use | Reopen Viewer and check the on-device task status; calibration continues on the camera. |
 | SSH cannot connect | Check IP/network in USB Terminal. Verify device identity before accepting a changed fingerprint after flashing. |
 | USB, SSH, and MTP all stop responding | Restore connectivity, then [export diagnostics](chapter-3.md#troubleshooting-records). |
 
