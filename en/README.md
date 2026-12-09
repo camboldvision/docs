@@ -59,7 +59,7 @@ GH1.25 and Type-C can supply power simultaneously through reverse-current protec
 
 ## Mechanical dimensions
 
-![Mechanical dimensions](../assets/images/machenical.jpg)
+![Enclosure and mounting-hole dimensions in mm](../assets/images/mechanical.jpg)
 
 ## Contact
 

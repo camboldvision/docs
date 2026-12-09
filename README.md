@@ -59,7 +59,7 @@ GH1.25 10P 与 Type-C 可同时供电，电路具有防倒灌保护。GH1.25 线
 
 ## 机械参数
 
-![机械参数](assets/images/machenical.jpg)
+![外形与安装孔尺寸，单位 mm](assets/images/mechanical.jpg)
 
 ## 联系方式
 

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="394" viewBox="0 94 1200 394" lang="en" role="img" aria-labelledby="title desc">
+  <title id="title">Camera and IMU coordinate frames</title>
+  <desc id="desc">Camera X points to the device's right, Y down and Z forward. IMU X points to the device's left, Y down and Z backward. Both diagrams use the same viewing direction.</desc>
+  <defs>
+    <style>
+      text { font-family: "Alibaba PuHuiTi", "Microsoft YaHei", "Segoe UI", sans-serif; fill: #20384a; }
+      .axis { font-size: 23px; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
+      .axis-x { fill: #d43f3a; }
+      .axis-y { fill: #21874b; }
+      .axis-z { fill: #2468c5; }
+      .halo { fill: none; stroke: #fff; stroke-width: 8px; stroke-linecap: round; }
+      .ray { fill: none; stroke-width: 3.5px; stroke-linecap: round; }
+    </style>
+    <marker id="arrow-x" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L11 6 L1 11 Z" fill="#d43f3a"/>
+    </marker>
+    <marker id="arrow-y" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L11 6 L1 11 Z" fill="#21874b"/>
+    </marker>
+    <marker id="arrow-z" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L11 6 L1 11 Z" fill="#2468c5"/>
+    </marker>
+    <g id="device" stroke="#8da1b1" stroke-width="1.6" stroke-linejoin="round">
+      <path d="M160 220 L110.5 195.25 L389.5 55.25 L439 80 Z" fill="#edf2f6"/>
+      <path d="M160 220 L110.5 195.25 L110.5 295.25 L160 320 Z" fill="#dce5ec"/>
+      <path d="M160 220 L439 80 L439 180 L160 320 Z" fill="#f8fafc"/>
+      <g transform="matrix(0.9 -0.45 0 1 300 200)">
+        <g id="lens">
+          <circle cx="-95" cy="0" r="33" fill="#e1e9ef" stroke="#7d93a5" stroke-width="2"/>
+          <circle cx="-95" cy="0" r="26" fill="#435d70" stroke="#526d80" stroke-width="2"/>
+          <circle cx="-95" cy="0" r="18" fill="#829cab" stroke="#b4c5d0" stroke-width="1.5"/>
+          <circle cx="-99" cy="-5" r="6" fill="#c6dce7" stroke="none"/>
+        </g>
+        <use href="#lens" transform="translate(190 0)"/>
+      </g>
+    </g>
+  </defs>
+  <rect y="94" width="1200" height="394" fill="#fff"/>
+  <rect x="24" y="94" width="564" height="394" rx="14" fill="#fff" stroke="#dce5ec"/>
+  <rect x="612" y="94" width="564" height="394" rx="14" fill="#fff" stroke="#dce5ec"/>
+  <g transform="translate(24 94)">
+    <text x="26" y="38" font-size="23" font-weight="650">Camera frame</text>
+    <use href="#device" transform="translate(0 25)"/>
+    <path class="halo" d="M385.5 182.25 L261.5 244.25 M385.5 182.25 L385.5 326 M385.5 182.25 L515 247"/>
+    <path class="ray" d="M385.5 182.25 L261.5 244.25" stroke="#d43f3a" marker-end="url(#arrow-x)"/>
+    <path class="ray" d="M385.5 182.25 L385.5 326" stroke="#21874b" marker-end="url(#arrow-y)"/>
+    <path class="ray" d="M385.5 182.25 L515 247" stroke="#2468c5" marker-end="url(#arrow-z)"/>
+    <circle cx="385.5" cy="182.25" r="5.5" fill="#fff" stroke="#344f62" stroke-width="2"/>
+    <text class="axis axis-x" x="220" y="259">+X</text>
+    <text class="axis axis-y" x="397" y="333">+Y</text>
+    <text class="axis axis-z" x="520" y="267">+Z</text>
+  </g>
+  <g transform="translate(612 94)">
+    <text x="26" y="38" font-size="23" font-weight="650">IMU frame</text>
+    <use href="#device" transform="translate(0 25)"/>
+    <rect x="324" y="197" width="15" height="15" rx="2" fill="#5d7487" stroke="#344f62" stroke-width="1.5"/>
+    <path class="halo" d="M331.5 204.5 L455.5 142.5 M331.5 204.5 L331.5 350.5 M331.5 204.5 L207.5 142.5"/>
+    <path class="ray" d="M331.5 204.5 L455.5 142.5" stroke="#d43f3a" marker-end="url(#arrow-x)"/>
+    <path class="ray" d="M331.5 204.5 L331.5 350.5" stroke="#21874b" marker-end="url(#arrow-y)"/>
+    <path class="ray" d="M331.5 204.5 L207.5 142.5" stroke="#2468c5" marker-end="url(#arrow-z)"/>
+    <circle cx="331.5" cy="204.5" r="5.5" fill="#fff" stroke="#344f62" stroke-width="2"/>
+    <text class="axis axis-x" x="467" y="144">+X</text>
+    <text class="axis axis-y" x="343" y="358">+Y</text>
+    <text class="axis axis-z" x="166" y="137">+Z</text>
+  </g>
+</svg>

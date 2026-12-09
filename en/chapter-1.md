@@ -9,7 +9,7 @@ connector orientation, and mechanical dimensions are on the [home page](README.m
 Use a 64-bit Windows 10 or 11 computer, the camera, and a USB data cable. For the
 first connection, use the supplied short cable and connect directly to the computer.
 
-The supplied cable supports USB 3.0. USB 2.0 data cables are also supported.
+The camera uses a USB 2.0 High-Speed data connection.
 
 The camera accepts **5 V only**; use a supply capable of at least **2 A**. USB
 carries both power and data. If it repeatedly disconnects or re-enumerates, check
@@ -159,6 +159,77 @@ boundaries, and distant objects can produce missing or inaccurate depth.
 
 If no valid point is selected, the current viewing center is used.
 
+## Coordinate frames
+
+### Camera and IMU axes
+
+Both frames are right-handed. Their origins are at the camera optical center
+and the IMU sensing center, respectively. Directions refer to the device
+orientation shown below.
+
+The IMU is to the right of and below the left camera in device coordinates;
+right corresponds to camera +X.
+
+![Camera and IMU axis directions](../assets/images/coordinate-frames.en.svg)
+
+| Frame | Positive X | Positive Y | Positive Z |
+| --- | --- | --- | --- |
+| Camera | Toward the device's right side | Downward | Forward, along the lens |
+| IMU | Toward the device's left side | Downward | Toward the rear of the device |
+
+The IMU directions follow from the camera–IMU calibration. The rotation block
+of `T_cam_imu` maps IMU vectors into camera coordinates. Its columns are the
+IMU X, Y, and Z axes expressed in the camera frame. Ignoring small mounting
+angles:
+
+```text
+R_cam_imu ≈ [ -1   0   0 ]
+            [  0   1   0 ]
+            [  0   0  -1 ]
+```
+
+The diagram shows nominal directions; use the device's calibration for exact
+transforms.
+
+### IMU mounting position
+
+![CAD dimensions of the IMU mounting position in mm](../assets/images/IMU_extrinsic.jpg)
+
+The dimensions use the enclosure surfaces as references:
+
+| Mounting dimension | Distance (mm) |
+| --- | --- |
+| IMU center to enclosure front surface | 13.07 |
+| IMU center to enclosure right side in front view | 22.04 |
+| IMU center to enclosure bottom surface | 4.60 |
+
+For robot integration, calculate the mounting translation from the chosen
+enclosure or robot-base origin. See the [mechanical dimensions](README.md#mechanical-dimensions)
+for mounting holes.
+
+### Poses and coordinate transforms
+
+`T_A_B` maps coordinates from frame B into frame A. Apply composed transforms
+from right to left. SLAM outputs the IMU-to-map transform `T_map_imu`, with
+position in metres, Hamilton `x, y, z, w` quaternions, and velocity along map axes.
+
+Depth points use the rectified left optical frame. The SLAM descriptor's
+`T_imu_camera` maps this frame into the IMU frame:
+
+```text
+p_map = T_map_imu × T_imu_camera × p_camera
+```
+
+YAML `cam0.T_cam_imu` maps IMU coordinates into the original left-camera frame;
+`T_imu_camera` includes the current image rectification rotation.
+
+For an enclosure or robot-base frame named `body`, the mounting transform
+`T_body_imu` maps IMU coordinates into that frame. The body pose is:
+
+```text
+T_map_body = T_map_imu × inverse(T_body_imu)
+```
+
 ## SLAM and maps
 
 **SLAM** means simultaneous localization and mapping. The camera estimates its
@@ -175,8 +246,8 @@ test, use a short, well-lit indoor route with visible texture.
    page's **READY** state confirms its separate algorithm connection.
 2. Select **New map** and enter a name such as `office_1`. Letters, numbers,
    and underscores are convenient.
-3. Enable **Backend processing**. Disable **Dense reconstruction** for sparse
-   mapping, or enable it for a colored dense map.
+3. Enable **Backend processing**. **Dense reconstruction** is off by default;
+   enable it for a colored dense map.
 4. Leave **Elevator motion estimation** off for normal indoor testing.
 5. Click **Start**. Keep the camera still briefly or move smoothly with parallax
    while initialization completes.
@@ -219,6 +290,10 @@ after changing them; they can be used during a session.
 
 Sparse cloud, dense cloud, keyframe frusta, and motion trail switches affect
 computer-side display. Dense mode displays the camera-processed dense cloud.
+
+Both clouds use sphere-shaped points with a fixed screen size. Sparse mapping
+does not inherit the selected depth model's rate limit. Enabling independent
+depth preview still applies that depth mode's camera rate limit.
 Scroll the left panel to see layers and subscriptions:
 
 ![SLAM display layers and subscriptions](../assets/images/viewer-slam-layers.png)

@@ -536,7 +536,7 @@ if (rc == 0) rc = cb_video_start(video, error, sizeof(error));
 
 应用在 `cb_config.callback` 中设置事件回调，连接后开启 IMU 上传，收到 `CB_EVENT_IMU_BATCH` 时调用 `cb_decode_imu_batch()`。缓冲不足时，按回填数量扩容，并在 payload 有效期间重新解码。
 
-图像、IMU、深度和位姿的时间戳均来自**板端单调时钟，单位为纳秒**。图像时间对应左目曝光中点，深度保留源图像时间。应用使用时间戳关联不同数据流；相机重启后，单调时钟重新开始计时。
+图像、IMU、深度和位姿的时间戳均来自**板端单调时钟，单位为纳秒**。图像时间对应左目曝光中点，深度保留源图像时间。应用使用时间戳关联不同数据流；相机重启后，单调时钟重新开始计时。接入 ROS 时，应用需建立设备单调时钟与 ROS 时钟的映射。
 
 ### cb_video_open
 
@@ -1024,7 +1024,9 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 | `cb_stereo_view_settings` | `mode_id`、`focal_px`、`principal`、`vertical_fov_deg`；`principal` 在水平模式为 `cy`，竖直模式为 `cx` |
 | `cb_disparity` | `generation`、`frame_id`、`timestamp_monotonic_ns`、`mode_id`、`width` / `height`、`focal_px`、`cx` / `cy`、`baseline_metres`、`disparity_format`、`projection`、`fy`、`vertical_fov_deg` |
 
-视频时间与曝光需分别检查 `CB_VIDEO_TIMESTAMP_VALID`、`CB_VIDEO_EXPOSURE_LEFT_VALID`、`CB_VIDEO_EXPOSURE_RIGHT_VALID`。IMU 在传感器坐标系，转到相机时应用对应标定。
+应用通过 `CB_VIDEO_TIMESTAMP_VALID`、`CB_VIDEO_EXPOSURE_LEFT_VALID`、`CB_VIDEO_EXPOSURE_RIGHT_VALID` 判断视频时间和曝光值是否有效。
+
+`cb_imu_sample` 提供传感器坐标系下的加速度和角速度，SDK 已完成单位换算。使用方需应用标定文件中的零偏和矩阵修正，再按安装外参转换坐标。接口不含姿态和协方差。发布 ROS `sensor_msgs/Imu` 时，若没有姿态估计，将 `orientation_covariance[0]` 设为 `-1`。图像与 IMU 的精确时间关联需使用标定得到的时间偏移。
 
 深度状态标志包括 `CB_STEREO_AVAILABLE`、`CB_STEREO_CALIBRATION_VALID`、`CB_STEREO_MODELS_VALID`、`CB_STEREO_ENABLED`、`CB_STEREO_FILTER_SUPPORTED` 和 `CB_STEREO_FILTER_ENABLED`，可同时置位。投影为 `CB_PERSPECTIVE`（0）或 `CB_CYLINDRICAL`（1）；`CB_DISPARITY_FP16` 保存 IEEE 754 binary16 位模式。
 
@@ -1032,7 +1034,7 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 
 两个平面各含 `width × height` 个 16 位元素，按帧元数据分配缓冲区。针孔模式中 `fx × B / d` 为光轴 Z，圆柱模式中为柱面半径；`fy` 分别表示像素焦距或像素 / 弧度。`generation` 变化时更新几何缓存。
 
-### 位姿与坐标系
+### 位姿与标定数据
 
 | 结构 | 字段与单位 |
 | --- | --- |
@@ -1041,7 +1043,19 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 | `cb_calibration_options` | `tag_rows` / `tag_cols`、`tag_size_metres`、`tag_spacing` |
 | `cb_calibration_preview` | `width` / `height` 表示预览尺寸；其余字段为 `camera_count`、`sequence`、`timestamp_monotonic_ns` |
 
-深度 XYZ 位于校正左目光学坐标：X 右、Y 下、Z 前，单位米。SLAM 位姿是设备惯性参考系在地图中的位置和方向；将深度点转到地图时，先应用相机到设备惯性参考系的标定变换，再应用对应时刻的位姿。
+`cb_slam_pose` 不含位姿协方差。`frame_id` 表示关联图像的帧序号，`run_id` 区分运行会话。坐标轴方向、安装尺寸和变换公式见第一章的[坐标系](chapter-1.md#坐标系)。
+
+### 地图坐标与定位状态
+
+新建地图的原点和水平朝向由初始化确定，Z 轴朝上。加载地图后，定位结果沿用已保存的地图坐标系。回环和重定位可能修正当前位姿。SDK 的 `state.map_localization` 提供以下状态：
+
+| 状态 | 含义 |
+| --- | --- |
+| `MAPPING` | 正在新建地图 |
+| `SEARCHING` | 等待在已有地图中定位 |
+| `LOCALIZED` | 已获得地图匹配 |
+| `ODOMETRY` | 近期缺少地图匹配，依靠 VIO 推算 |
+| `DISABLED` | 后端处理已关闭 |
 
 ### 电梯状态
 

@@ -536,7 +536,7 @@ if (rc == 0) rc = cb_video_start(video, error, sizeof(error));
 
 Set the event callback in `cb_config.callback`, enable IMU upload after connecting, and call `cb_decode_imu_batch()` on `CB_EVENT_IMU_BATCH`. If the buffer is too small, resize using the returned count and decode again while the payload is valid.
 
-Image, IMU, depth and pose timestamps use the **device monotonic clock, in nanoseconds**. Image time is the left exposure midpoint; depth retains source image time. Associate streams by timestamp. The clock restarts when the camera reboots.
+Image, IMU, depth and pose timestamps use the **device monotonic clock, in nanoseconds**. Image time is the left exposure midpoint; depth retains source image time. Associate streams by timestamp. The clock restarts when the camera reboots. For ROS integration, establish a mapping between the device monotonic clock and the ROS clock.
 
 ### cb_video_open
 
@@ -1024,7 +1024,15 @@ Event callback: `void(const cb_event*, void*)`; video callback: `void(const cb_v
 | `cb_stereo_view_settings` | `mode_id`, `focal_px`, `principal`, `vertical_fov_deg`; `principal` means `cy` in horizontal mode and `cx` in vertical mode |
 | `cb_disparity` | `generation`, `frame_id`, `timestamp_monotonic_ns`, `mode_id`, `width` / `height`, `focal_px`, `cx` / `cy`, `baseline_metres`, `disparity_format`, `projection`, `fy`, `vertical_fov_deg` |
 
-Check `CB_VIDEO_TIMESTAMP_VALID`, `CB_VIDEO_EXPOSURE_LEFT_VALID` and `CB_VIDEO_EXPOSURE_RIGHT_VALID` before using times and exposures. IMU data is in the sensor frame; apply calibration to transform to the camera frame.
+Use `CB_VIDEO_TIMESTAMP_VALID`, `CB_VIDEO_EXPOSURE_LEFT_VALID` and `CB_VIDEO_EXPOSURE_RIGHT_VALID` to check the validity of video timestamps and exposure values.
+
+`cb_imu_sample` provides acceleration and angular velocity in sensor coordinates,
+with unit conversion applied by the SDK. Apply the calibration file's bias and
+matrix corrections, then transform coordinates using the mounting extrinsics.
+The interface has no orientation or covariance fields. When publishing ROS
+`sensor_msgs/Imu` without an orientation estimate, set
+`orientation_covariance[0]` to `-1`. Use the calibrated time offset for precise
+image-to-IMU association.
 
 Flags `CB_STEREO_AVAILABLE`, `CB_STEREO_CALIBRATION_VALID`, `CB_STEREO_MODELS_VALID`, `CB_STEREO_ENABLED`, `CB_STEREO_FILTER_SUPPORTED`, and `CB_STEREO_FILTER_ENABLED` may coexist. Projection is `CB_PERSPECTIVE` (0) or `CB_CYLINDRICAL` (1). `CB_DISPARITY_FP16` stores IEEE 754 binary16 bits.
 
@@ -1032,7 +1040,7 @@ Flags `CB_STEREO_AVAILABLE`, `CB_STEREO_CALIBRATION_VALID`, `CB_STEREO_MODELS_VA
 
 Allocate each plane as `width × height` 16-bit elements from frame metadata. For perspective, `fx * B / d` gives optical-axis Z; for cylindrical projection it gives the cylinder radius. `fy` means pixels or pixels per radian, respectively. Refresh geometry caches when `generation` changes.
 
-### Poses and coordinate frames
+### Pose and calibration data
 
 | Structure | Fields and units |
 | --- | --- |
@@ -1041,7 +1049,25 @@ Allocate each plane as `width × height` 16-bit elements from frame metadata. Fo
 | `cb_calibration_options` | `tag_rows` / `tag_cols`, `tag_size_metres`, `tag_spacing` |
 | `cb_calibration_preview` | `width` / `height`: preview dimensions; other fields: `camera_count`, `sequence`, `timestamp_monotonic_ns` |
 
-Depth XYZ is in the rectified left optical frame: X right, Y down, Z forward, metres. SLAM poses locate the device inertial reference frame in the map. Apply camera-to-device-inertial calibration, then the corresponding pose, to transform depth to map coordinates.
+`cb_slam_pose` has no pose covariance fields. `frame_id` identifies the
+associated image sequence; `run_id` identifies the run. See Chapter 1,
+[Coordinate frames](chapter-1.md#coordinate-frames), for axis directions,
+mounting dimensions, and transforms.
+
+### Map frame and localization state
+
+Initialization sets a new map's origin and horizontal heading, with Z upward.
+Localization in a loaded map uses its saved frame. Loop closure and
+relocalization can correct the current pose. SDK `state.map_localization`
+provides these states:
+
+| State | Meaning |
+| --- | --- |
+| `MAPPING` | Building a new map |
+| `SEARCHING` | Waiting to localize in an existing map |
+| `LOCALIZED` | Map matching has succeeded |
+| `ODOMETRY` | Recent map matches are unavailable; propagating with VIO |
+| `DISABLED` | Backend processing is disabled |
 
 ### Elevator state
 
