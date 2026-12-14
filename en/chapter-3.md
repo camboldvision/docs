@@ -209,8 +209,13 @@ sudo i2ctransfer -y 2 w1@0x48 0x00 r1
 | Service | Function |
 | --- | --- |
 | `stereo-imu-capture.service` | Camera/IMU capture, depth processing, SDK transport |
+| `soc-uvc-broker.service` | UVC video output |
+| `rkaiq_3A.service` | Camera image processing and exposure control |
 | `cambold_calibration.service` | Static IMU and joint camera–IMU calibration |
 | `cambold_slam.service` | Localization, mapping, and map management |
+| `eeprom-utfs.service` | EEPROM parameter-file access |
+| `cambold-launcher.service` | Packaged application loading |
+| `cambold-diagnostics.service` | Fault recording and diagnostic export |
 
 Check service state and records from the current boot in the camera terminal:
 
@@ -219,7 +224,9 @@ systemctl status stereo-imu-capture.service cambold_calibration.service cambold_
 sudo journalctl -u stereo-imu-capture.service -u cambold_calibration.service -u cambold_slam.service -b -n 100 --no-pager
 ```
 
-Query algorithm state and task errors through Viewer or the SDK. Service records show process startup, exit, and restarts.
+Query runtime state and task errors through Viewer or the SDK. Service records
+show process startup, exit, and restarts. Substitute other service names in the
+commands to inspect them.
 
 Before updating on-device applications, stop and save SLAM and finish calibration and recording. Replace programs, configuration, and models using the matching update package. Model directories contain indexes and shared data files; copy the complete set. Restart the affected service and check images, connection, and task state.
 
@@ -234,7 +241,9 @@ sudo cambold-diagnostics collect
 
 Use SCP to copy the archive from the printed path. Review network addresses and device identifiers and redact them as needed before sharing.
 
-If the whole device becomes unresponsive, export diagnostics after restoring connectivity and before clearing logs. Useful queries:
+If an application reports an error while the device is online, export records
+first. If the whole device becomes unresponsive, keep power connected. After
+connectivity returns, export diagnostics before clearing logs. Useful queries:
 
 ```bash
 sudo journalctl --list-boots

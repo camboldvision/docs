@@ -33,9 +33,11 @@ is a single executable: no extraction or installation is required.
 
 1. Connect the camera and wait for Windows to recognize its USB interfaces.
 2. Open `cambold_viewer.exe`.
-3. Check the upper-right status: **online** confirms the control connection.
+3. Select a camera in the top-bar **Device** menu. The serial number after the
+   product name identifies each camera. Click **Refresh devices** if needed.
+4. Check the upper-right status: **online** confirms the selected camera's control connection.
    The product name appears at the upper left.
-4. Click **English** in the top bar if the interface starts in Chinese. The
+5. Click **English** in the top bar if the interface starts in Chinese. The
    language button changes all pages and reports and saves the selection for
    future launches. Use the Chinese-language button to switch back.
 
@@ -43,12 +45,28 @@ Viewer uses Microsoft Edge WebView2. If the runtime is missing, install the **Ev
 [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/),
 then reopen Viewer.
 
+### Select and switch cameras
+
+Multiple cameras can be attached to one computer. Viewer connects to one at a
+time. Select another camera in **Device**, wait for **online**, then start its
+preview or other operations. If the active camera is unplugged, select a
+remaining camera directly from the list.
+
+Switching stops computer-side rosbag recording and the previous camera's image
+preview. Finish recording and stop/save mapping as needed before switching.
+After selecting the original camera again, you can check its calibration task status.
+
+Viewer runs one instance per Windows login session, or per user on Linux and
+macOS. Launching it again activates the existing window. SDK applications can
+select devices as shown in [Chapter 2](chapter-2.md#enumerate-and-open-devices-example).
+
 ### Check the connection
 
 If the status is not online:
 
-1. Close other Viewer instances, Windows Camera, and applications using the video interface.
-2. Connect only one CamBold camera; multiple cameras on one host are not currently supported.
+1. Click **Refresh devices** and select the intended camera.
+2. Close SDK applications using that camera. If preview fails to open, close
+   Windows Camera and other applications using its video interface.
 3. Try a short data cable, connect directly, and allow the camera to boot.
 4. Open Windows Device Manager and check for warning icons on camera or USB interfaces.
 
@@ -75,7 +93,7 @@ with **Frame rate**.
 | Area | Controls | Purpose |
 | --- | --- | --- |
 | Top status bar | CPU, Memory, Temp, Big cores, Image, IMU | Camera load, memory, temperature, big-core frequency, and received data rates |
-| Top controls | Language, Frame rate, IMU output, Record rosbag | Interface language, capture rate, IMU upload, local recording |
+| Top controls | Language, Device, Frame rate, IMU output, Record rosbag | Interface language, camera selection, capture rate, IMU upload, local recording |
 | Camera | Raw preview, depth settings, rectified color, disparity, point cloud | Image preview and measurement |
 | SLAM | Mapping, localization, maps, trajectory | Pose estimation and map display |
 | Camera calibration | Capture, solve, reports | Camera and IMU calibration |
@@ -109,6 +127,7 @@ and baseline determine distance; valid pixels can then form a 3D point cloud.
    calibration tasks before changing geometry, and disable depth first.
 2. Select **Camera use**. With lenses side by side, choose **Horizontal · Perspective**.
 3. Choose accuracy and resolution under **Aspect / resolution**; each entry shows its maximum rate.
+   **Ultra-high accuracy** supports horizontal perspective at 448 × 256 and 2 fps.
 4. In horizontal mode, adjust **Horizontal focal (px)** and **Principal point cy (px)**.
    In vertical mode, use horizontal focal length, **Principal point cx (px)**, and
    **Vertical FOV (°)**. Click **Apply** and wait for camera confirmation.
@@ -158,6 +177,20 @@ boundaries, and distant objects can produce missing or inaccurate depth.
 | Depth limit (m) | Point-cloud display limit, **5 m** by default; adjustable |
 
 If no valid point is selected, the current viewing center is used.
+
+## Epipolar validation
+
+Click **Epipolar validation** in the rectified-image area of the Camera page. Use the same AprilGrid target as joint calibration: Tag36h11 with a two-cell black border. Enter its tag rows, columns, and gap ratio. Physical tag size is not required.
+
+1. Stop SLAM and recording, leave calibration mode, and check the selected resolution, projection, and intrinsics.
+2. Click **Start validation**. The device temporarily captures at 30 fps, pauses depth preview, and detects and pairs corners by ID in its actual rectified images.
+3. Move the board across the centre, edges, and corners, varying its distance and tilt. The interface shows the current frame's mean absolute error, RMS error, maximum error, and detection rate.
+4. Inspect the accumulated error maps for both eyes. Cell colour represents RMS error; grey cells have no observations. Hover to inspect the sample count, signed mean, mean absolute error, RMS, and maximum error. The colour-scale limit is adjustable.
+5. Use **Pause** to inspect a frame or **Clear accumulation** to restart sampling. **Save report** writes a standalone HTML file containing images, error maps, and measurement data.
+
+Scroll to zoom both views, drag to pan, and click a corner to inspect its correspondence. Errors use native rectified pixels. Display rotation in vertical mode preserves these units. Current-frame error reads `—` when there are no matched corners.
+
+Stopping validation or closing the window restores the previous capture rate and depth preview state. Validation does not write EEPROM or alter calibration. Stop validation before changing rectification parameters, then start a new run. The device releases the validation task after 15 seconds without a client keepalive.
 
 ## Coordinate frames
 
@@ -289,7 +322,9 @@ after changing them; they can be used during a session.
 | Elevator motion estimation | Disabled by default; can be changed while running. Enable before entering an elevator and initialize in a normal environment first. |
 
 Sparse cloud, dense cloud, keyframe frusta, and motion trail switches affect
-computer-side display. Dense mode displays the camera-processed dense cloud.
+computer-side display independently of reconstruction mode. Existing sparse and
+dense clouds can be displayed together. Disabling dense reconstruction retains
+the existing dense cloud for display.
 
 Both clouds use sphere-shaped points with a fixed screen size. Sparse mapping
 does not inherit the selected depth model's rate limit. Enabling independent
@@ -398,7 +433,8 @@ Enter the physical target's dimensions:
 
 ![Calibration motion: third-person view and synchronized camera view](../assets/images/calibration-motion.gif)
 
-1. Fix a flat, accurately sized target under uniform lighting.
+1. Fix a flat, accurately sized target under uniform lighting. Secure both
+   lenses so they remain fixed as the camera moves.
 2. Enter its dimensions and click **Start joint capture**.
 3. Move and tilt the camera to cover the image. Aim for over 90% coverage in
    both views; green dots show previous detections.
@@ -413,10 +449,26 @@ Enter the physical target's dimensions:
 
 ### View and back up results
 
-Results can be read in normal mode. Inspect coverage, reprojection error,
-trajectory, IMU residuals, and Allan curves. Reprojection error is the pixel
-difference between predicted and detected corners. Check mean, maximum, and
-frame distribution in the corresponding report.
+Results can be read in normal mode. Select current parameters, the joint report,
+or the static report under **View calibration results**. In the joint report:
+
+1. Check **Joint stereo optimization** for duration, iteration count, and
+   termination reason. If an iteration-limit warning says a result was retained,
+   inspect the report and validation results before deciding whether to recalibrate.
+2. Inspect each camera's RMS, per-frame errors, and **Corners and projections in
+   the worst frame** for blur, glare, or corner detection errors. Error statistics,
+   coverage, and the worst-frame view all use retained corners.
+3. Leave calibration mode, select the intended output resolution, projection,
+   and focal length on the Camera page, then run [Epipolar validation](#epipolar-validation).
+   Cover the center, edges, and corners with the target.
+
+Reprojection errors use original-image pixels. Epipolar validation uses the
+current rectified-image pixels; the report's epipolar angular error uses mrad.
+Read each metric in its stated unit. Repeat validation after changing output
+resolution or focal length.
+
+The **Optimization cost** plot shows progress within the current solving stage.
+Read pixel RMS and error curves in the completed report.
 
 | File | Path |
 | --- | --- |
@@ -619,7 +671,7 @@ release optimization. The first command configures; the second compiles. Use
 C:\CamBold\build\viewer\cambold_viewer.exe
 ```
 
-Close other Viewer instances before running it:
+Close the running Viewer before launching the newly built executable:
 
 ```bash
 ./build/viewer/cambold_viewer.exe
@@ -682,7 +734,7 @@ capture and can re-enumerate after release. SSH/SCP remain alternatives.
 | Camera online, SLAM cannot start | Wait for the separate READY handshake and read the SLAM error. Reopen Viewer after a service restart if needed. |
 | Depth Apply fails / camera busy | Stop and save SLAM, disable depth, leave calibration, then apply. Check calibration, EEPROM, and logs if it persists. |
 | Raw image works; rectified/cloud views are empty | Check depth enable, calibration/model availability, and valid scene disparity. |
-| Large calibration errors | Check target size, focus, sharpness, glare, coverage, multi-axis motion, and error frames in the report. |
+| Large calibration errors | Check target size, lens fixation, sharpness, glare, coverage, multi-axis motion, and error frames; then run epipolar validation. |
 | Viewer turns white or reports out of memory after extended use | Reopen Viewer and check the on-device task status; calibration continues on the camera. |
 | SSH cannot connect | Check IP/network in USB Terminal. Verify device identity before accepting a changed fingerprint after flashing. |
 | USB, SSH, and MTP all stop responding | Restore connectivity, then [export diagnostics](chapter-3.md#troubleshooting-records). |

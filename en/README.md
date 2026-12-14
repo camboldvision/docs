@@ -23,7 +23,7 @@
 | Power | 5 V, supply rated for at least 2 A |
 | Wireless | Wi-Fi 6, Bluetooth 5.4, external antenna |
 | Raw video | 2160 × 1280 side by side, 1080 × 1280 per eye, up to 30 fps over UVC |
-| Depth output | Standard and high accuracy, horizontal perspective and vertical cylindrical modes; presets below |
+| Depth output | Standard, high and ultra-high accuracy; presets below |
 | Pose output | 200 Hz |
 
 ### Depth output presets
@@ -34,6 +34,7 @@
 | Standard | Horizontal perspective | 512 × 288 | 15 fps |
 | Standard | Horizontal perspective | 640 × 352 | 10 fps |
 | High | Horizontal perspective | 448 × 256 | 10 fps |
+| Ultra-high | Horizontal perspective | 448 × 256 | 2 fps |
 | Standard | Vertical cylindrical | 256 × 448 | 20 fps |
 | High | Vertical cylindrical | 256 × 448 | 10 fps |
 

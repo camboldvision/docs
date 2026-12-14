@@ -346,11 +346,113 @@ Omit `.exe` on Linux / macOS and prefix the run command with `sudo` on macOS. Re
 
 Reuse this CMake structure and replace `main.cpp` for your application.
 
+### Enumerate and open devices example
+
+This example lists devices, then opens a control connection to the requested
+device ID. Reuse `CMakeLists.txt` from the [file output example](#file-output-example),
+replace `main.cpp` with the following code, and rebuild.
+
+```cpp
+#include "cb_sdk.h"
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+int main(int argc, char **argv)
+{
+    if (argc > 2) {
+        std::fprintf(stderr, "Usage: %s [device_id]\n", argv[0]);
+        return 1;
+    }
+
+    size_t count = 0;
+    int rc = cb_enumerate_devices(nullptr, &count);
+    if (rc != 0 && rc != -ENOSPC) {
+        std::fprintf(stderr, "Enumeration failed: %d\n", rc);
+        return 1;
+    }
+    if (count == 0) {
+        std::puts("No camera detected.");
+        return argc == 1 ? 0 : 1;
+    }
+
+    std::vector<cb_device_desc> devices(count);
+    for (auto &device : devices)
+        device.struct_size = sizeof(device);
+    rc = cb_enumerate_devices(devices.data(), &count);
+    if (rc != 0) {
+        std::fprintf(stderr, "Enumeration failed: %d; run again if devices changed.\n", rc);
+        return 1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const auto &device = devices[i];
+        std::printf("%s | serial=%s | id=%s\n",
+                    device.product, device.serial, device.id);
+    }
+    if (argc == 1) {
+        std::printf("Open a listed device: %s \"device_id\"\n", argv[0]);
+        return 0;
+    }
+
+    cb_open_options options{};
+    options.struct_size = sizeof(options);
+    options.device_id = argv[1];
+    cb_t *host = nullptr;
+    rc = cb_open_ex(&options, &host);
+    if (rc != 0) {
+        std::fprintf(stderr, "Open failed: %d\n", rc);
+        return 1;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!cb_connected(host) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!cb_connected(host)) {
+        char error[512]{};
+        cb_get_last_error(host, error, sizeof(error));
+        std::fprintf(stderr, "Connection timed out: %s\n", error);
+        cb_close(host);
+        return 1;
+    }
+
+    std::printf("Connected: %s\n", options.device_id);
+    // Query configuration or subscribe to data here, before closing the handle.
+    cb_close(host);
+    return 0;
+}
+```
+
+Run without arguments first. Copy the complete `id` from the output into the
+second command, keeping the quotation marks:
+
+```powershell
+.\build\cambold_example.exe
+.\build\cambold_example.exe "device_id"
+```
+
+Use the corresponding executable path on Linux / macOS. See
+[Chapter 1](chapter-1.md#linux-and-macos) for macOS USB permissions. Enumerate
+again after plugging or unplugging cameras; identify cameras by serial number
+and open the ID returned by the latest enumeration.
+
+To connect to multiple cameras simultaneously, create a separate `cb_t` handle
+for each. For images, pass the corresponding control handle through
+`cb_video_open_ex()`'s `host` field to bind video and control to the same camera.
+Each camera's timestamps belong to its own monotonic clock.
+
 ## Calling conventions
 
 ![SDK connection and shutdown sequence](../assets/images/sdk-lifecycle.en.svg)
 
-Zero-initialize option structures, call `cb_open()` and wait for a connection before querying capabilities, configuring or subscribing. Create and close video handles separately. The SDK reconnects automatically. After reconnection, query capabilities again, rebuild subscriptions, resend required commands, and clear old frame IDs and timestamp caches.
+Zero-initialize option structures. Structures with a `struct_size` field also
+require `struct_size = sizeof(variable)`; keep reserved fields zero. Call
+`cb_open()` or `cb_open_ex()` and wait for a connection before querying
+capabilities, configuring or subscribing. Create and close video handles
+separately. The SDK reconnects automatically. After reconnection, query
+capabilities again, rebuild subscriptions, resend required commands, and clear
+old frame IDs and timestamp caches.
 
 For ordinary control requests, generate an ID with `cb_next_request_id()`. A return value of 0 means the request was queued. Match the asynchronous result by request ID:
 
@@ -383,9 +485,38 @@ Most `int` functions return 0 on success and a negative error code on failure. S
 | `CB_STEREO_CALIBRATION_ERROR` (-2001) | Calibration missing or invalid |
 | `CB_STEREO_MODEL_ERROR` (-2002) | Depth resources missing or invalid |
 
-In the APIs below, `host` is returned by `cb_open()`. Unless noted otherwise, `capacity` / `size` are in bytes. The matching `include/cb_sdk.h` defines the authoritative prototypes and layouts.
+In the APIs below, `host` is returned by `cb_open()` or `cb_open_ex()`. Unless noted otherwise, `capacity` / `size` are in bytes. The matching `include/cb_sdk.h` defines the authoritative prototypes and layouts.
 
 ## Connection and device control API
+
+### cb_sdk_version_numbers
+
+```c
+const char *cb_sdk_version(void);
+void cb_sdk_version_numbers(int *major, int *minor, int *patch);
+```
+
+Query the linked SDK version. `cb_sdk_version()` returns an SDK-owned string
+that the caller must not free. `cb_sdk_version_numbers()` writes the major,
+minor, and patch numbers; pass NULL for unwanted outputs. Query the firmware
+protocol version through `cb_get_device_info()`.
+
+### cb_enumerate_devices
+
+```c
+int cb_enumerate_devices(cb_device_desc *out_devices, size_t *inout_count);
+```
+
+Enumerate devices discoverable by the selected backend. First pass
+`out_devices=NULL` to query the count. If devices exist, return `-ENOSPC`;
+otherwise return 0 with a count of 0. Allocate the array, set each element's
+`struct_size`, and call again. `inout_count` is capacity on input and actual
+count on success. Insufficient capacity returns `-ENOSPC` and the required
+count. Enumerate again if the attached devices change.
+
+Each entry includes `id`, `serial`, `product`, `location`, VID/PID, backend, and
+interface flags. Open by `id` and identify physical cameras by serial number.
+See the [complete example](#enumerate-and-open-devices-example).
 
 ### cb_open
 
@@ -393,7 +524,26 @@ In the APIs below, `host` is returned by `cb_open()`. Unless noted otherwise, `c
 int cb_open(const cb_config *config, cb_t **out_host);
 ```
 
-Create a control handle and start background connection. A NULL `config` selects defaults. On success, `out_host` receives the handle. Wait for a connection event or nonzero `cb_connected()` before operating the device.
+Create a control handle and start background connection. Pass a zero-initialized
+`cb_config` and set callbacks as needed. On success, `out_host` receives the
+handle. Wait for a connection event or nonzero `cb_connected()` before operating
+the device. Use `cb_open_ex()` to select a target in multi-device applications.
+
+### cb_open_ex
+
+```c
+int cb_open_ex(const cb_open_options *options, cb_t **out_host);
+```
+
+Zero-initialize `options`, set `struct_size`, and set `device_id` to the enumerated
+target ID. `callback` / `user` define the event callback. Zero VID/PID values use
+the default identifiers. Keep `flags` and `reserved` zero.
+
+A return value of 0 confirms handle creation; connection completes in the
+background. With multiple devices and no ID, the connection reports that an
+explicit selection is required. Read events or `cb_get_last_error()` for the
+reason. To switch cameras, close the previous video and control handles, then
+create handles for the new ID.
 
 ### cb_close
 
@@ -450,6 +600,38 @@ int cb_get_device_name(const cb_t *host, char *out, size_t capacity);
 ```
 
 Copy the UTF-8 product name; return its byte length excluding NUL. The name refreshes on connection and clears on disconnection. Return `-ENOENT` if unavailable or `-ENOSPC` for insufficient capacity.
+
+### cb_get_device_id
+
+```c
+int cb_get_device_id(const cb_t *host, char *out, size_t capacity);
+```
+
+Copy the current device ID. Before connection, this may return the requested ID
+used to create the handle. Return the byte length excluding NUL, `-ENOENT` if no
+ID is available, or `-ENOSPC` for insufficient capacity. Reads cached data.
+
+### cb_get_device_serial
+
+```c
+int cb_get_device_serial(const cb_t *host, char *out, size_t capacity);
+```
+
+Copy the connected device's serial number. Return the byte length excluding
+NUL, `-ENOENT` if unavailable, or `-ENOSPC` for insufficient capacity. Use the
+serial number to distinguish cameras of the same model.
+
+### cb_get_device_info
+
+```c
+int cb_get_device_info(const cb_t *host, cb_device_info *out_info);
+```
+
+Zero-initialize the output and set `struct_size`. Return 0 on success. Reads
+cached device ID, serial, product and board names, backend, protocol version,
+capabilities, IMU sample rate, video dimensions, and default frame rate. Some
+fields may be unavailable before handshake. After connection, use
+`capabilities` to select supported features; constants are in `cb_protocol.h`.
 
 ### cb_request_metrics
 
@@ -545,6 +727,18 @@ int cb_video_open(const cb_video_config *config, cb_video_t **out_uvc);
 ```
 
 Create a separate video handle. `config` may be NULL. Call `cb_video_start()` after successful creation.
+
+### cb_video_open_ex
+
+```c
+int cb_video_open_ex(const cb_video_open_options *options, cb_video_t **out_uvc);
+```
+
+Zero-initialize `options` and set `struct_size`. Set a connected `host` or an
+explicit `device_id` to bind images to the target camera. If both are set,
+`device_id` takes precedence. `callback` / `user` define the image callback.
+`preferred_width` / `preferred_height` request video dimensions; zero selects
+defaults. Call `cb_video_start()` after creation.
 
 ### cb_video_start
 
@@ -713,6 +907,26 @@ int cb_set_disparity_config_with_cx(cb_t *, uint32_t mode_id, float focal_px,
 
 Set horizontal principal point `cx` for vertical cylindrical mode, with `projection=CB_CYLINDRICAL`. `cx` is a finite pixel coordinate in the output grid before display rotation. The Y principal point stays at `(output_height - 1) / 2`; `vertical_fov_deg` sets the angular Y scale. Stop SLAM and disable depth before changing it, then confirm through the request result and status.
 
+### cb_set_disparity_config_v2
+
+```c
+int cb_set_disparity_config_v2(cb_t *, const cb_disparity_config *config,
+                               uint64_t request_id);
+```
+
+Zero-initialize the configuration, set `struct_size`, and select fields through
+`field_mask`. Supported bits are `CB_DISPARITY_CFG_MODE`, `FOCAL`, `PROJECTION`,
+`VERTICAL_FOV`, `CY`, and `CX`, all with the `CB_DISPARITY_CFG_` prefix. Unselected
+fields retain device settings. Read mode IDs from the device's mode table;
+focal length and principal points use output-image pixels.
+
+Stop SLAM and disable depth before configuring. Devices advertising
+`CB_CAP_EXTENSIBLE_STEREO_CONFIG` support partial updates. Older firmware uses
+legacy requests and requires all fields needed by the corresponding request;
+unsupported combinations return `-ENOTSUP`. A return value of 0 means queued.
+Confirm through `CB_EVENT_RESULT` and `CB_EVENT_STEREO_STATUS`. Use the separate
+`cb_set_disparity_filter_enabled()` API for disparity filtering.
+
 ### cb_get_disparity
 
 ```c
@@ -771,11 +985,13 @@ Use **one consumer** to call `cb_slam_poll_json()` and consume images and `map_d
 | `map_delta` operation | Application action |
 | --- | --- |
 | `reset` | Clear the previous display first |
-| `upsert` | Add or replace by ID; includes `id`, `p`, `q`, `count`, `xyzrgb16` |
-| `pose` | Update `p` / `q` for `id`, retaining the point cloud |
-| `erase` | Remove the keyframe and point cloud |
+| `upsert` | Add or update the keyframe identified by `id`; includes `p`, `q`, and only the changed cloud layers in `clouds` |
+| `pose` | Update `p` / `q` for `id` and apply the pose to both cloud layers |
+| `erase` | Remove the keyframe and both cloud layers |
 
-Updates are in `updates`. `xyzrgb16` is base64 with 16 bytes per point: little-endian float32 XYZ, RGB888 and one padding byte. Points are in that keyframe's device inertial reference frame; apply its pose for map coordinates. Poses may arrive before point clouds during loading. Support keyframes with zero displayed points.
+Updates are in `updates`. `clouds.dense` and `clouds.sparse` each contain `count` and `xyzrgb16`. `xyzrgb16` is base64 with 16 bytes per point: little-endian float32 XYZ, RGB888 and one padding byte. Points are in that keyframe's device inertial reference frame; apply its pose for map coordinates.
+
+The same update rules apply to every keyframe regardless of reconstruction mode or origin. Retain any layer omitted from `clouds`; a layer's `count=0` clears only that layer. Updates containing only `id`, `p`, and `q` create a keyframe or update its pose while retaining both cloud layers.
 
 Status JSON contains `state`, `pose`, `map_catalog` and UI field descriptions in `descriptors`. Parse optional fields from the actual response. 64-bit IDs and times may be decimal strings; preserve precision with JavaScript strings or BigInt.
 
@@ -940,6 +1156,11 @@ Reports available in normal mode:
 | `CB_CALIBRATION_REPORT_JOINT` | 1 | Joint report |
 | `CB_CALIBRATION_REPORT_IMU` | 2 | Static report |
 
+All three report kinds currently use `version: 1`. A `warning` can accompany
+successfully saved results. Display it and use `phase` and `ok` / `error` to
+interpret task and request state. See [Chapter 1](chapter-1.md#camera-calibration)
+for Viewer operations and report viewing.
+
 Start with `revision=0, offset=0`. Matching status events contain `report_chunk:{kind,revision,offset,total,data}`. Chunks are at most 8,192 bytes; reports at most 2 MiB. Decode JSON escaping, append `data` as ASCII bytes. Keep revision, use received byte count as offset, and generate a new request ID each time. Compare assembled FNV-1a-32 with revision before parsing. Restart at 0 on report change or disconnection.
 
 ## Terminal API
@@ -1036,7 +1257,11 @@ image-to-IMU association.
 
 Flags `CB_STEREO_AVAILABLE`, `CB_STEREO_CALIBRATION_VALID`, `CB_STEREO_MODELS_VALID`, `CB_STEREO_ENABLED`, `CB_STEREO_FILTER_SUPPORTED`, and `CB_STEREO_FILTER_ENABLED` may coexist. Projection is `CB_PERSPECTIVE` (0) or `CB_CYLINDRICAL` (1). `CB_DISPARITY_FP16` stores IEEE 754 binary16 bits.
 
-`model_type` is `CB_STEREO_MODEL_STANDARD`, `CB_STEREO_MODEL_HIGH_ACCURACY`, or `CB_STEREO_MODEL_UNSPECIFIED` when not reported. `saved_views[0]` and `[1]` hold saved horizontal and vertical settings.
+`model_type` is `CB_STEREO_MODEL_STANDARD` (standard accuracy),
+`CB_STEREO_MODEL_HIGH_ACCURACY` (high accuracy),
+`CB_STEREO_MODEL_ULTRA_HIGH_ACCURACY` (ultra-high accuracy), or
+`CB_STEREO_MODEL_UNSPECIFIED` when not reported. `saved_views[0]` and `[1]` hold
+saved horizontal and vertical settings.
 
 Allocate each plane as `width × height` 16-bit elements from frame metadata. For perspective, `fx * B / d` gives optical-axis Z; for cylindrical projection it gives the cylinder radius. `fy` means pixels or pixels per radian, respectively. Refresh geometry caches when `generation` changes.
 
@@ -1100,9 +1325,51 @@ Static calibration, joint calibration and SLAM share YAML `calib_pro.imu.noise` 
 
 Noise density describes white noise; random walk describes bias random walk. Compare tools using the same data, definitions, units and per-axis or aggregate convention.
 
+## Epipolar validation API
+
+### cb_epipolar_command
+
+```c
+int cb_epipolar_command(cb_t *, enum cb_epipolar_action, const cb_epipolar_options *,
+                        uint64_t request_id);
+```
+
+The device reuses its calibration target detector on the current rectified stereo images. Stop SLAM, recording, and depth inference, and leave calibration mode before starting. Check `CB_CAP_EPIPOLAR_VALIDATION` from `cb_get_device_info()`; the capability is defined in `cb_protocol.h`.
+
+```cpp
+cb_epipolar_options options{};
+options.struct_size = sizeof(options);
+options.tag_rows = 6;
+options.tag_cols = 6;
+options.tag_spacing = 0.3;
+cb_epipolar_command(host, CB_EPIPOLAR_START, &options, cb_next_request_id(host));
+```
+
+Commands are asynchronous. Replies use `CB_EVENT_CALIBRATION_STATUS`, the original `request_id`, and `channel: "epipolar"`. The `epipolar` object from `cb_get_calibration_status()` reports task state and errors. Send `CB_EPIPOLAR_STATUS` about every two seconds, including while paused. After 15 seconds without renewal, the device stops validation and restores its original capture rate.
+
+Use `CB_EPIPOLAR_PAUSE`, `CB_EPIPOLAR_RESUME`, `CB_EPIPOLAR_CLEAR`, and `CB_EPIPOLAR_STOP` to control the task. Validation measures actual corner discrepancies without altering calibration or fitting an additional image alignment. See [Chapter 1](chapter-1.md#epipolar-validation) for Viewer operation.
+
+### cb_get_epipolar_preview
+
+```c
+int cb_get_epipolar_preview(cb_t *, uint64_t after_sequence, cb_calibration_preview *,
+                            char *json, size_t *json_size, uint8_t *jpeg, size_t *jpeg_size);
+```
+
+Get the same-frame stereo JPEG and JSON. Both size pointers are input capacities
+and output required sizes; JSON size includes its trailing NUL. Query with NULL
+buffers, allocate on `-ENOSPC`, and treat `-EAGAIN` as no update.
+`cb_calibration_preview.width` is the combined stereo width.
+`CB_EVENT_EPIPOLAR_PREVIEW` notifies the application of updated validation previews.
+
+JSON `current` and `total` contain frame and accumulated statistics. Each `points` entry is `[id,xL,yL,xR,yR,yL-yR]`. `grids[0]` and `grids[1]` correspond to the left and right images. Each cell is `[count,signed_mean,mean_absolute_error,RMS,maximum_absolute_error]`; `columns`, `rows`, and `cell_size` describe its layout. Coordinates and errors use native rectified pixels before display rotation. Show unobserved cells as empty rather than treating their zero values as measurements.
+
 ## Version and license
 
-Current SDK version: `CB_SDK_VERSION = "1.0.0"`. Upgrade matching headers, implementation and firmware together and rebuild applications. Compatibility depends on versions and capabilities; query modes and capabilities through the API.
+Current SDK version: `CB_SDK_VERSION = "1.1.0"`. Query the linked version with
+`cb_sdk_version()` or `cb_sdk_version_numbers()`. Upgrade matching headers,
+implementation, and firmware together, then rebuild applications. Query device
+capabilities and modes to select available features.
 
 First-party SDK and Viewer code uses Apache-2.0; see each package's `LICENSE`. Third-party components: `cambold_sdk/THIRD_PARTY.md`. Retain applicable licenses and copyright files in distributions.
 

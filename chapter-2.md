@@ -346,11 +346,98 @@ Linux / macOS 去掉 `.exe`，macOS 运行命令前加 `sudo`。程序在终端�
 
 开发应用时可沿用此 CMake 结构，替换 `main.cpp`。
 
+### 多设备枚举与打开示例
+
+以下示例先列出设备，再按指定的设备 ID 建立控制连接。沿用[文件输出示例](#文件输出示例)的 `CMakeLists.txt`，将 `main.cpp` 替换为以下代码后重新编译。
+
+```cpp
+#include "cb_sdk.h"
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+int main(int argc, char **argv)
+{
+    if (argc > 2) {
+        std::fprintf(stderr, "Usage: %s [device_id]\n", argv[0]);
+        return 1;
+    }
+
+    size_t count = 0;
+    int rc = cb_enumerate_devices(nullptr, &count);
+    if (rc != 0 && rc != -ENOSPC) {
+        std::fprintf(stderr, "Enumeration failed: %d\n", rc);
+        return 1;
+    }
+    if (count == 0) {
+        std::puts("No camera detected.");
+        return argc == 1 ? 0 : 1;
+    }
+
+    std::vector<cb_device_desc> devices(count);
+    for (auto &device : devices)
+        device.struct_size = sizeof(device);
+    rc = cb_enumerate_devices(devices.data(), &count);
+    if (rc != 0) {
+        std::fprintf(stderr, "Enumeration failed: %d; run again if devices changed.\n", rc);
+        return 1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const auto &device = devices[i];
+        std::printf("%s | serial=%s | id=%s\n",
+                    device.product, device.serial, device.id);
+    }
+    if (argc == 1) {
+        std::printf("Open a listed device: %s \"device_id\"\n", argv[0]);
+        return 0;
+    }
+
+    cb_open_options options{};
+    options.struct_size = sizeof(options);
+    options.device_id = argv[1];
+    cb_t *host = nullptr;
+    rc = cb_open_ex(&options, &host);
+    if (rc != 0) {
+        std::fprintf(stderr, "Open failed: %d\n", rc);
+        return 1;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!cb_connected(host) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!cb_connected(host)) {
+        char error[512]{};
+        cb_get_last_error(host, error, sizeof(error));
+        std::fprintf(stderr, "Connection timed out: %s\n", error);
+        cb_close(host);
+        return 1;
+    }
+
+    std::printf("Connected: %s\n", options.device_id);
+    // Query configuration or subscribe to data here, before closing the handle.
+    cb_close(host);
+    return 0;
+}
+```
+
+先不带参数运行，再将输出中的完整 `id` 复制到第二条命令，保留引号：
+
+```powershell
+.\build\cambold_example.exe
+.\build\cambold_example.exe "device_id"
+```
+
+Linux / macOS 使用对应可执行文件路径，macOS 的 USB 权限要求见[第一章](chapter-1.md#linux-与-macos)。设备插拔后重新枚举，按序列号识别相机，使用本次枚举返回的 ID 打开。
+
+同时连接多台相机时，为每台相机分别创建 `cb_t` 句柄。需要图像时，用 `cb_video_open_ex()` 的 `host` 关联该相机的控制句柄，确保控制与视频来自同一设备。不同设备的时间戳分别属于各自的单调时钟。
+
 ## 调用约定
 
 ![SDK 连接与关闭流程](assets/images/sdk-lifecycle.svg)
 
-应用应先将选项结构体清零，调用 `cb_open()` 并等待连接后，再查询能力、配置参数和订阅数据。视频句柄独立创建和关闭。SDK 在断线后自动重连；重连后，应用需重新查询能力、建立订阅、发送所需命令，并清理旧帧号和时间缓存。
+应用应先将选项结构体清零。带 `struct_size` 的结构体还需设置 `struct_size = sizeof(结构体变量)`，保留字段维持为零。调用 `cb_open()` 或 `cb_open_ex()` 并等待连接后，再查询能力、配置参数和订阅数据。视频句柄独立创建和关闭。SDK 在断线后自动重连；重连后，应用需重新查询能力、建立订阅、发送所需命令，并清理旧帧号和时间缓存。
 
 普通控制请求使用 `cb_next_request_id()` 生成请求号，返回 0 表示请求已排队。应用按请求号匹配执行结果：
 
@@ -383,9 +470,28 @@ Linux / macOS 去掉 `.exe`，macOS 运行命令前加 `sudo`。程序在终端�
 | `CB_STEREO_CALIBRATION_ERROR`（-2001） | 标定缺失或无效 |
 | `CB_STEREO_MODEL_ERROR`（-2002） | 深度资源缺失或无效 |
 
-以下接口的 `host` 均为 `cb_open()` 返回的句柄；`capacity` / `size` 默认以字节计，元素容量另行注明。原型与结构体布局以配套 `include/cb_sdk.h` 为准。
+以下接口的 `host` 均为 `cb_open()` 或 `cb_open_ex()` 返回的句柄；`capacity` / `size` 默认以字节计，元素容量另行注明。原型与结构体布局以配套 `include/cb_sdk.h` 为准。
 
 ## 连接与设备控制 API
+
+### cb_sdk_version_numbers
+
+```c
+const char *cb_sdk_version(void);
+void cb_sdk_version_numbers(int *major, int *minor, int *patch);
+```
+
+查询当前链接的 SDK 版本。`cb_sdk_version()` 返回 SDK 持有的版本字符串，调用者无需释放；`cb_sdk_version_numbers()` 分别填入主、次、修订版本号，不需要的输出可传 NULL。固件的协议版本通过 `cb_get_device_info()` 查询。
+
+### cb_enumerate_devices
+
+```c
+int cb_enumerate_devices(cb_device_desc *out_devices, size_t *inout_count);
+```
+
+枚举所选后端可发现的设备。先传 `out_devices=NULL` 查询数量；存在设备时返回 `-ENOSPC`，没有设备时返回 0 且数量为 0。分配数组并设置各元素的 `struct_size` 后再次调用，`inout_count` 输入容量、输出实际数量。容量不足时返回 `-ENOSPC` 并回填所需数量，设备插拔期间可重新枚举。
+
+每项包含 `id`、`serial`、`product`、`location`、VID/PID、后端和接口标志。使用 `id` 定向打开，使用序列号识别物理设备。完整代码见[多设备示例](#多设备枚举与打开示例)。
 
 ### cb_open
 
@@ -393,7 +499,17 @@ Linux / macOS 去掉 `.exe`，macOS 运行命令前加 `sudo`。程序在终端�
 int cb_open(const cb_config *config, cb_t **out_host);
 ```
 
-创建控制句柄并启动后台连接。`config` 为 NULL 时使用默认值；成功后将句柄写入 `out_host`。应用收到连接事件或确认 `cb_connected()` 返回非零后，再操作设备。
+创建控制句柄并启动后台连接。传入已清零的 `cb_config`，按需设置回调；成功后将句柄写入 `out_host`。应用收到连接事件或确认 `cb_connected()` 返回非零后，再操作设备。多设备应用使用 `cb_open_ex()` 明确指定目标。
+
+### cb_open_ex
+
+```c
+int cb_open_ex(const cb_open_options *options, cb_t **out_host);
+```
+
+将 `options` 清零并设置 `struct_size`，用 `device_id` 指定枚举得到的目标 ID；`callback` / `user` 设置事件回调。VID/PID 为零时使用默认设备标识。`flags` 与 `reserved` 保持为零。
+
+成功返回 0 表示句柄已创建，后台仍需完成连接。未指定 ID 且发现多台设备时，连接会报告需要选择设备；用事件或 `cb_get_last_error()` 读取原因。切换相机时关闭旧视频与控制句柄，再为新 ID 创建句柄。
 
 ### cb_close
 
@@ -450,6 +566,30 @@ int cb_get_device_name(const cb_t *host, char *out, size_t capacity);
 ```
 
 复制 UTF-8 产品名称，成功返回不含 NUL 的字节数。名称在连接时刷新、断线时清空；暂无名称为 `-ENOENT`，缓冲不足为 `-ENOSPC`。
+
+### cb_get_device_id
+
+```c
+int cb_get_device_id(const cb_t *host, char *out, size_t capacity);
+```
+
+复制当前设备 ID；尚未连接时可返回创建句柄时指定的 ID。成功返回不含 NUL 的字节数，暂无 ID 返回 `-ENOENT`，缓冲不足返回 `-ENOSPC`。该接口读取缓存。
+
+### cb_get_device_serial
+
+```c
+int cb_get_device_serial(const cb_t *host, char *out, size_t capacity);
+```
+
+复制所连设备的序列号，成功返回不含 NUL 的字节数；暂无序列号返回 `-ENOENT`，缓冲不足返回 `-ENOSPC`。序列号可用于区分同型号的多台相机。
+
+### cb_get_device_info
+
+```c
+int cb_get_device_info(const cb_t *host, cb_device_info *out_info);
+```
+
+将输出结构体清零并设置 `struct_size` 后调用，成功返回 0。读取缓存中的设备 ID、序列号、产品名、板卡名、后端、协议版本、能力位、IMU 采样率、视频尺寸和默认帧率。握手前部分字段可能未填入；连接后按 `capabilities` 判断可用功能，能力常量定义于 `cb_protocol.h`。
 
 ### cb_request_metrics
 
@@ -545,6 +685,14 @@ int cb_video_open(const cb_video_config *config, cb_video_t **out_uvc);
 ```
 
 创建独立视频句柄，`config` 可为 NULL。创建成功后调用 `cb_video_start()` 开始采集。
+
+### cb_video_open_ex
+
+```c
+int cb_video_open_ex(const cb_video_open_options *options, cb_video_t **out_uvc);
+```
+
+将 `options` 清零并设置 `struct_size`。设置已连接的 `host`，或显式填写 `device_id`，将图像绑定到目标相机；同时填写时以 `device_id` 为准。`callback` / `user` 指定图像回调，`preferred_width` / `preferred_height` 为期望视频尺寸，零值使用默认选择。创建后调用 `cb_video_start()`。
 
 ### cb_video_start
 
@@ -713,6 +861,17 @@ int cb_set_disparity_config_with_cx(cb_t *, uint32_t mode_id, float focal_px,
 
 设置竖直圆柱模式的水平光心 `cx`，`projection` 传 `CB_CYLINDRICAL`。`cx` 为显示旋转前输出网格中的有限像素坐标；纵向光心保持 `(output_height - 1) / 2`，纵向角度比例由 `vertical_fov_deg` 决定。修改前停止 SLAM 并关闭深度，通过请求结果和状态确认生效。
 
+### cb_set_disparity_config_v2
+
+```c
+int cb_set_disparity_config_v2(cb_t *, const cb_disparity_config *config,
+                               uint64_t request_id);
+```
+
+清零配置并设置 `struct_size`，用 `field_mask` 指定要修改的字段。支持 `CB_DISPARITY_CFG_MODE`、`FOCAL`、`PROJECTION`、`VERTICAL_FOV`、`CY`、`CX`（均带 `CB_DISPARITY_CFG_` 前缀）；未选字段沿用设备设置。模式 ID 从设备模式表读取，焦距与光心使用输出像素单位。
+
+停止 SLAM 并关闭深度后配置。设备支持 `CB_CAP_EXTENSIBLE_STEREO_CONFIG` 时可按字段更新；旧固件回退为旧配置请求，需要提供该请求要求的完整字段，不支持的组合返回 `-ENOTSUP`。返回 0 表示排队成功，通过 `CB_EVENT_RESULT` 与 `CB_EVENT_STEREO_STATUS` 确认应用结果。视差过滤使用独立的 `cb_set_disparity_filter_enabled()`。
+
 ### cb_get_disparity
 
 ```c
@@ -771,11 +930,13 @@ USB 稠密运行限制本连接 IMU 上传，LOCAL 不限制。同一时刻由�
 | `map_delta` 操作 | 应用处理 |
 | --- | --- |
 | `reset` | 先清空旧显示 |
-| `upsert` | 按 ID 新增或替换；含 `id`、`p`、`q`、`count`、`xyzrgb16` |
-| `pose` | 只更新 `id` 对应的 `p` / `q`，保留点云 |
-| `erase` | 删除对应关键帧及点云 |
+| `upsert` | 按 `id` 新增或更新关键帧；含 `p`、`q`，`clouds` 仅包含本次变化的点云图层 |
+| `pose` | 更新 `id` 对应的 `p` / `q`，同时应用于该关键帧的两层点云 |
+| `erase` | 删除对应关键帧及其两层点云 |
 
-更新列表位于 `updates`。`xyzrgb16` 为 base64，每点 16 字节：小端 float32 XYZ、RGB888、1 字节填充；坐标位于该关键帧设备惯性参考系，应用关键帧位姿后得到地图坐标。加载时位姿可先于点云到达，允许显示点数为 0 的关键帧。
+更新列表位于 `updates`。`clouds.dense` 和 `clouds.sparse` 分别包含该层的 `count` 和 `xyzrgb16`。`xyzrgb16` 为 base64，每点 16 字节：小端 float32 XYZ、RGB888、1 字节填充；坐标位于该关键帧设备惯性参考系，应用关键帧位姿后得到地图坐标。
+
+每个关键帧使用统一的更新规则，与建图方式和关键帧来源无关。未包含在 `clouds` 中的图层保持原样；某层的 `count=0` 只清空该层。仅含 `id`、`p`、`q` 的更新用于建立关键帧或更新位姿，保留两层点云。
 
 状态 JSON 含 `state`、`pose`、`map_catalog` 和界面字段说明 `descriptors`；按实际返回解析可选字段。64 位标识和时间可用十进制字符串表示，JavaScript 用字符串或 BigInt 保留精度。
 
@@ -940,6 +1101,8 @@ int cb_request_calibration_report(cb_t *host,
 | `CB_CALIBRATION_REPORT_JOINT` | 1 | 联合报告 |
 | `CB_CALIBRATION_REPORT_IMU` | 2 | 静态报告 |
 
+上述三类报告当前均使用 `version: 1`。状态中的 `warning` 可与成功保存结果同时出现，应用应展示提示，并结合 `phase`、`ok` / `error` 判断任务和请求状态。Viewer 中的操作及报告查看方法见[第一章](chapter-1.md#相机标定)。
+
 首次传 `revision=0, offset=0`。匹配请求号的状态事件含 `report_chunk:{kind,revision,offset,total,data}`，每片最多 8,192 字节，报告最多 2 MiB。先解码 JSON 转义，再按 ASCII 字节追加 `data`；后续请求沿用 revision，以已收字节数为 offset，每次使用新请求号。收齐后核对 FNV-1a-32 与 revision，再解析全文。报告变化或断连时从 0 重读。
 
 ## 终端 API
@@ -1030,7 +1193,7 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 
 深度状态标志包括 `CB_STEREO_AVAILABLE`、`CB_STEREO_CALIBRATION_VALID`、`CB_STEREO_MODELS_VALID`、`CB_STEREO_ENABLED`、`CB_STEREO_FILTER_SUPPORTED` 和 `CB_STEREO_FILTER_ENABLED`，可同时置位。投影为 `CB_PERSPECTIVE`（0）或 `CB_CYLINDRICAL`（1）；`CB_DISPARITY_FP16` 保存 IEEE 754 binary16 位模式。
 
-`model_type` 为 `CB_STEREO_MODEL_STANDARD`（普通精度）、`CB_STEREO_MODEL_HIGH_ACCURACY`（高精度）或 `CB_STEREO_MODEL_UNSPECIFIED`（设备未报告）。`saved_views[0]` 和 `[1]` 分别表示水平与竖直模式保存的参数。
+`model_type` 为 `CB_STEREO_MODEL_STANDARD`（普通精度）、`CB_STEREO_MODEL_HIGH_ACCURACY`（高精度）、`CB_STEREO_MODEL_ULTRA_HIGH_ACCURACY`（极高精度）或 `CB_STEREO_MODEL_UNSPECIFIED`（设备未报告）。`saved_views[0]` 和 `[1]` 分别表示水平与竖直模式保存的参数。
 
 两个平面各含 `width × height` 个 16 位元素，按帧元数据分配缓冲区。针孔模式中 `fx × B / d` 为光轴 Z，圆柱模式中为柱面半径；`fy` 分别表示像素焦距或像素 / 弧度。`generation` 变化时更新几何缓存。
 
@@ -1088,9 +1251,44 @@ SLAM JSON 的 `state` 可含以下字段，旧固件缺失时跳过：
 
 noise density 表示白噪声密度，random walk 表示零偏随机游走。对照不同工具的结果时，应使用同一段数据，统一参数定义、单位及单轴或汇总方式。
 
+## 极线校验接口
+
+### cb_epipolar_command
+
+```c
+int cb_epipolar_command(cb_t *, enum cb_epipolar_action, const cb_epipolar_options *,
+                        uint64_t request_id);
+```
+
+极线校验复用板端标定板检测器，处理当前配置下的左右矫正图。启动前停止 SLAM、录制、深度推理并退出标定模式。通过 `cb_get_device_info()` 检查 `CB_CAP_EPIPOLAR_VALIDATION`（定义于 `cb_protocol.h`），再发送命令：
+
+```cpp
+cb_epipolar_options options{};
+options.struct_size = sizeof(options);
+options.tag_rows = 6;
+options.tag_cols = 6;
+options.tag_spacing = 0.3;
+cb_epipolar_command(host, CB_EPIPOLAR_START, &options, cb_next_request_id(host));
+```
+
+命令异步执行，回复使用 `CB_EVENT_CALIBRATION_STATUS`，包含原 `request_id` 和 `channel: "epipolar"`。`cb_get_calibration_status()` 的 `epipolar` 对象提供运行状态和错误。每隔约 2 秒发送 `CB_EPIPOLAR_STATUS` 续期；15 秒未续期时，板端停止校验并恢复原采集帧率。暂停期间仍需续期。
+
+使用 `CB_EPIPOLAR_PAUSE`、`CB_EPIPOLAR_RESUME`、`CB_EPIPOLAR_CLEAR` 和 `CB_EPIPOLAR_STOP` 控制任务。校验只统计实际角点误差，不修改标定结果，也不额外拟合图像对齐。Viewer 中的操作见[第一章](chapter-1.md#极线校验)。
+
+### cb_get_epipolar_preview
+
+```c
+int cb_get_epipolar_preview(cb_t *, uint64_t after_sequence, cb_calibration_preview *,
+                            char *json, size_t *json_size, uint8_t *jpeg, size_t *jpeg_size);
+```
+
+获取同一帧的双目 JPEG 与 JSON。两个大小参数均为输入容量、输出所需大小；JSON 大小包含末尾空字符。传入空缓冲区查询容量，按 `-ENOSPC` 返回值重新分配；`-EAGAIN` 表示没有更新。`cb_calibration_preview.width` 是左右拼接后的总宽度。`CB_EVENT_EPIPOLAR_PREVIEW` 用于通知校验预览更新。
+
+JSON 中，`current` 和 `total` 分别是当前帧和累计统计。`points` 的元素为 `[编号,x左,y左,x右,y右,y左-y右]`。`grids[0]`、`grids[1]` 分别对应左右图，每格为 `[样本数,有符号平均误差,平均绝对误差,RMS,最大绝对误差]`，网格布局由 `columns`、`rows` 和 `cell_size` 描述。坐标和误差使用未旋转矫正图像的像素单位；无观测时应显示为空，避免将零值当作测量结果。
+
 ## 版本与许可
 
-SDK 当前版本宏为 `CB_SDK_VERSION = "1.0.0"`。升级时使用配套的头文件、SDK 实现和固件，并重新编译应用。兼容性取决于配套版本与设备能力，模式和能力通过接口查询。
+SDK 当前版本宏为 `CB_SDK_VERSION = "1.1.0"`，运行时版本通过 `cb_sdk_version()` 或 `cb_sdk_version_numbers()` 查询。升级时使用配套的头文件、SDK 实现和固件，并重新编译应用。通过设备能力与模式查询选择可用功能。
 
 SDK 和 Viewer 第一方代码采用 Apache-2.0，完整许可分别见源码包 `LICENSE`，第三方组件见 `cambold_sdk/THIRD_PARTY.md`。分发时保留所含组件的许可与版权文件。
 
