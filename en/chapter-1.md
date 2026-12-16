@@ -302,8 +302,12 @@ motion. Image, pose, and map update rates are independent.
 | Mode | Selection | Behavior on stop |
 | --- | --- | --- |
 | New map | Enter a new name | Saves a new map. Reusing a name asks for confirmation and backs up the old map. |
-| Resume mapping | Select a saved map; refresh the list if needed | Loads and extends it, saving changes on stop. |
-| Localization only | Select a saved map | Localizes without rewriting it; the stop button reads Stop localization. |
+| Resume mapping | Select a saved map and refresh the list if needed | Extends it in place after relocalization. |
+| Localization only | Select a saved map | Freezes the map and retains earlier mapping work. |
+
+Use **Operating mode** to switch between **Localization only** and **Resume mapping**
+without interrupting tracking. Wait for the first keyframe on a new map.
+Use **Stop and save** if mapping updated the map. Stop before changing maps.
 
 Maps such as `office_1.db` live in `/data/share`. See [Files, terminal and networking](#files-terminal-and-networking)
 for retrieval. Loading restores the map's camera geometry. Point toward a known,

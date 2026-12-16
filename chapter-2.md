@@ -906,7 +906,7 @@ int cb_disparity_to_point(const cb_disparity *, float u, float v, float disparit
 
 ## SLAM API
 
-SLAM 通道握手就绪后，应用调用 `cb_slam_start()`，指定地图名、模式和稠密开关。地图模式包括 `CB_SLAM_NEW` / `CB_SLAM_RESUME` / `CB_SLAM_LOCALIZATION`，在本次运行中保持固定。停止建图后，等待保存完成再操作地图文件。
+SLAM 通道握手就绪后，应用调用 `cb_slam_start()`，指定地图名、初始模式和稠密开关。初始模式包括 `CB_SLAM_NEW` / `CB_SLAM_RESUME` / `CB_SLAM_LOCALIZATION`。运行中地图名保持固定。停止建图后，等待保存完成再操作地图文件。
 
 ```c
 cb_slam_options options = {0};
@@ -954,7 +954,17 @@ int cb_slam_start(cb_t *, const cb_slam_options *);
 int cb_slam_stop(cb_t *);
 ```
 
-请求停止；建图模式保存，纯定位不改原地图。通过状态确认结束。
+请求停止。全程纯定位时原地图保持不变。本次运行有建图更新时，即使最后切到纯定位也要确认 `map_saved`。
+
+### cb_slam_set_map_mode
+
+```c
+int cb_slam_set_map_mode(cb_t *, uint32_t map_mode);
+```
+
+确认 `state.capabilities` 包含 `runtime_map_mode`。运行中传 `CB_SLAM_LOCALIZATION` 冻结地图，传 `CB_SLAM_RESUME` 恢复建图。新地图需先生成关键帧。未对齐的已有地图会等待重定位，成功后直接写入原数据库。返回 0 表示命令已入队，传 `CB_SLAM_NEW` 或其他无效值返回 `-EINVAL`。
+
+检查 `state.last_result` 的操作结果。等待 `map_mode_pending` 清除并核对 `map_mode` 为 `localization` 或 `resume`。切换保留 `run_id` 和 `epoch`。若 `map_pending_save` 为真，停止时保留切换前的建图结果。
 
 ### cb_slam_set_processing
 
@@ -1214,7 +1224,7 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 
 | 状态 | 含义 |
 | --- | --- |
-| `MAPPING` | 正在新建地图 |
+| `MAPPING` | 正在新建或继续建图 |
 | `SEARCHING` | 等待在已有地图中定位 |
 | `LOCALIZED` | 已获得地图匹配 |
 | `ODOMETRY` | 近期缺少地图匹配，依靠 VIO 推算 |

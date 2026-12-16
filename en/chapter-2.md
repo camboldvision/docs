@@ -961,7 +961,7 @@ Convert pixel coordinates u/v and disparity into XYZ in the rectified left optic
 
 ## SLAM API
 
-After the SLAM channel handshake, call `cb_slam_start()` with map name, mode and dense switch. Modes are `CB_SLAM_NEW` / `CB_SLAM_RESUME` / `CB_SLAM_LOCALIZATION`, fixed for the run. After stopping mapping, wait for saving before accessing map files.
+After the SLAM handshake, call `cb_slam_start()` with a map name, initial mode and dense switch. Initial modes are `CB_SLAM_NEW`, `CB_SLAM_RESUME` and `CB_SLAM_LOCALIZATION`. The name stays fixed for the run. Wait for saving to finish before accessing map files.
 
 ```c
 cb_slam_options options = {0};
@@ -1009,7 +1009,17 @@ Send a start request with map name, mode and dense switch in options. Return `-E
 int cb_slam_stop(cb_t *);
 ```
 
-Request a stop. Mapping modes save; localization retains the original map. Confirm completion through status.
+Request a stop. A localization-only run leaves the map unchanged. If mapping ran, check `map_saved` even when the final mode is localization.
+
+### cb_slam_set_map_mode
+
+```c
+int cb_slam_set_map_mode(cb_t *, uint32_t map_mode);
+```
+
+Check for `runtime_map_mode` in `state.capabilities`. During a run, pass `CB_SLAM_LOCALIZATION` to freeze the map or `CB_SLAM_RESUME` to resume mapping. Wait for the first keyframe on a new map. Existing maps are extended in place after alignment. Zero means queued. Passing `CB_SLAM_NEW` or an invalid mode returns `-EINVAL`.
+
+Check `state.last_result`, wait for `map_mode_pending` to clear and verify that `map_mode` is `localization` or `resume`. The `run_id` and `epoch` stay unchanged. If `map_pending_save` is true, stop normally to retain previous work.
 
 ### cb_slam_set_processing
 
@@ -1288,7 +1298,7 @@ provides these states:
 
 | State | Meaning |
 | --- | --- |
-| `MAPPING` | Building a new map |
+| `MAPPING` | Creating or extending a map |
 | `SEARCHING` | Waiting to localize in an existing map |
 | `LOCALIZED` | Map matching has succeeded |
 | `ODOMETRY` | Recent map matches are unavailable; propagating with VIO |
