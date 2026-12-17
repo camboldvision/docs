@@ -956,6 +956,18 @@ int cb_slam_stop(cb_t *);
 
 请求停止。全程纯定位时原地图保持不变。本次运行有建图更新时，即使最后切到纯定位也要确认 `map_saved`。
 
+### cb_slam_save_map
+
+```c
+int cb_slam_save_map(cb_t *);
+```
+
+确认 `state.capabilities` 包含 `runtime_map_save`。有关键帧且 `state.map_pending_save` 为真时，调用该接口保存当前地图。暂停后端或切到纯定位后也能保存之前的建图结果。保存时建图后端短暂暂停接收新帧，VIO 继续跟踪，地图名、模式、`run_id` 和 `epoch` 保持不变。
+
+返回 0 表示请求已排队。通过 `cb_slam_get_json()` 查看 `state.map_saving` 和 `state.last_result`。核对本次 `SAVE_MAP` 的 `status` 为 `completed`，或确认本轮的 `state.map_save_count` 较请求前增加。首次保存后地图列表自动刷新。继续建图会再次置位 `map_pending_save`，此时 `map_saved` 变为假。重复保存写入同一文件，正常停止仍会保存剩余更新。
+
+空地图返回 `MAP_EMPTY`，未运行或仅加载地图且未建图时返回 `NOT_READY`。若结果为 `MAP_SAVE_FAILED`，请检查设备存储，确认仍在运行且有待保存更新后重试。
+
 ### cb_slam_set_map_mode
 
 ```c

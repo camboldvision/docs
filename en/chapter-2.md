@@ -1011,6 +1011,18 @@ int cb_slam_stop(cb_t *);
 
 Request a stop. A localization-only run leaves the map unchanged. If mapping ran, check `map_saved` even when the final mode is localization.
 
+### cb_slam_save_map
+
+```c
+int cb_slam_save_map(cb_t *);
+```
+
+Check for `runtime_map_save` in `state.capabilities`. Once a keyframe exists and `state.map_pending_save` is true, call this function to save the current map. You can also save earlier mapping work after pausing the backend or switching to localization. The mapping backend briefly pauses input. VIO keeps tracking, and the map name, mode, `run_id` and `epoch` stay unchanged.
+
+Zero means queued. Use `cb_slam_get_json()` to read `state.map_saving` and `state.last_result`. Check for `completed` on the current `SAVE_MAP` operation or an increase in `state.map_save_count` within the same run. The map list refreshes on the first save. New mapping work sets `map_pending_save` again and clears `map_saved`. Later saves use the same file. A normal stop still saves pending updates.
+
+An empty map yields `MAP_EMPTY`. An idle device or a loaded map with no mapping work yields `NOT_READY`. After `MAP_SAVE_FAILED`, check device storage and retry if SLAM is still running with pending changes.
+
 ### cb_slam_set_map_mode
 
 ```c
@@ -1019,7 +1031,7 @@ int cb_slam_set_map_mode(cb_t *, uint32_t map_mode);
 
 Check for `runtime_map_mode` in `state.capabilities`. During a run, pass `CB_SLAM_LOCALIZATION` to freeze the map or `CB_SLAM_RESUME` to resume mapping. Wait for the first keyframe on a new map. Existing maps are extended in place after alignment. Zero means queued. Passing `CB_SLAM_NEW` or an invalid mode returns `-EINVAL`.
 
-Check `state.last_result`, wait for `map_mode_pending` to clear and verify that `map_mode` is `localization` or `resume`. The `run_id` and `epoch` stay unchanged. If `map_pending_save` is true, stop normally to retain previous work.
+Check `state.last_result`, wait for `map_mode_pending` to clear and verify that `map_mode` is `localization` or `resume`. The `run_id` and `epoch` stay unchanged. If `map_pending_save` is true, save manually or stop normally to retain previous work.
 
 ### cb_slam_set_processing
 

@@ -285,7 +285,10 @@ test, use a short, well-lit indoor route with visible texture.
 5. Click **Start**. Keep the camera still briefly or move smoothly with parallax
    while initialization completes.
 6. Walk slowly with sufficient overlap between successive views; revisit a known area.
-7. Click **Stop and save** and wait for confirmed completion before exiting or removing power.
+7. Once the first keyframe appears, click **Save map** to save progress while SLAM keeps running.
+   The first save adds the map to the list. **Save status** shows the number of manual saves in this run.
+   You can save again after new changes.
+8. When finished, click **Stop and save** to save later changes. Wait for completion before exiting or removing power.
 
 ![SLAM page and runtime controls](../assets/images/viewer-slam.png)
 
@@ -299,7 +302,7 @@ motion. Image, pose, and map update rates are independent.
 
 ### Load a map
 
-| Mode | Selection | Behavior on stop |
+| Mode | Selection | Map behavior |
 | --- | --- | --- |
 | New map | Enter a new name | Saves a new map. Reusing a name asks for confirmation and backs up the old map. |
 | Resume mapping | Select a saved map and refresh the list if needed | Extends it in place after relocalization. |
@@ -307,7 +310,8 @@ motion. Image, pose, and map update rates are independent.
 
 Use **Operating mode** to switch between **Localization only** and **Resume mapping**
 without interrupting tracking. Wait for the first keyframe on a new map.
-Use **Stop and save** if mapping updated the map. Stop before changing maps.
+You can save earlier mapping work after switching to localization or pausing the backend.
+Localization-only runs need no save. Stop before changing maps, rebuilding, or copying the database.
 
 Maps such as `office_1.db` live in `/data/share`. See [Files, terminal and networking](#files-terminal-and-networking)
 for retrieval. Loading restores the map's camera geometry. Point toward a known,
