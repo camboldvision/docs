@@ -4,7 +4,7 @@
   const storageKey = 'cambold.wiki.language';
   const english = () => /^#\/en(?:\/|\?|$)/.test(location.hash);
   // An explicit deep link takes priority over the saved home-page preference.
-  if (!location.hash || /^#\/?$/.test(location.hash)) {
+  if (!location.hash) {
     try {
       if (localStorage.getItem(storageKey) === 'en') {
         history.replaceState(null, '', location.pathname + location.search + '#/en/');
@@ -12,9 +12,11 @@
     } catch (_) {}
   }
   const text = (zh, en) => english() ? en : zh;
+  const release = window.wikiRelease;
   const button = document.getElementById('wiki-language');
   function updateLanguage() {
     const en = english();
+    release.update(text);
     document.documentElement.lang = en ? 'en' : 'zh-CN';
     document.querySelector('meta[name="description"]').content = text(
       'CamBold 用户与开发者文档：开箱上手、深度与建图定位、相机标定与报告、统一 C SDK、Debian 12 板端应用开发。',
@@ -54,7 +56,7 @@
       paths: 'auto', pathNamespaces: ['/en'],
       placeholder: {'/en/': 'Search features, operations or APIs', '/': '搜索功能、操作或接口'},
       noData: {'/en/': 'No results found', '/': '未找到相关内容'},
-      depth: 3, namespace: 'cambold-wiki'
+      depth: 3, namespace: release.namespace
     },
     plugins: [(hook) => {
       hook.beforeEach(content => {
@@ -62,9 +64,10 @@
         return content;
       });
       hook.afterEach(html => html + '<footer class="doc-footer">CamBold · ' +
-        text('用户与开发者文档', 'User and Developer Documentation') + '<span>2026-12-07</span></footer>');
+        text('用户与开发者文档', 'User and Developer Documentation') + '<span>' + (release.current || '') + '</span></footer>');
       hook.doneEach(() => {
         updateLanguage();
+        release.notice(text);
         document.querySelectorAll('.markdown-section pre').forEach(pre => {
           if (pre.querySelector('.copy-code')) return;
           const copy = document.createElement('button');
@@ -82,7 +85,8 @@
         });
         document.querySelectorAll('.markdown-section img').forEach(img => { img.loading = 'lazy'; });
         document.title = (document.querySelector('.markdown-section h1')?.textContent ||
-          text('用户与开发者文档', 'User and Developer Documentation')) + ' · CamBold';
+          text('用户与开发者文档', 'User and Developer Documentation')) + ' · CamBold' +
+          (release.current ? ' ' + release.current : '');
       });
     }]
   };

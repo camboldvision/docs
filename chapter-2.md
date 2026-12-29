@@ -1,7 +1,5 @@
 # 第二章 · SDK 开发
 
-[CamBold Viewer](https://github.com/camboldvision/cambold_viewer) 展示了 SDK 的连接、预览、SLAM 和标定调用。
-
 ## 开发方式
 
 应用包含头文件 `cb_sdk.h`，通过 CMake 链接 `CamBold::SDK`。编译时选择 USB 或 LOCAL 后端，两者提供相同的 C API。
@@ -11,13 +9,15 @@
 | USB | Windows / Linux / macOS 电脑 | `CB_SDK_BACKEND=USB` |
 | LOCAL | 相机内部 Debian 12 | `CB_SDK_BACKEND=LOCAL`，构建见[第三章](chapter-3.md#交叉编译与部署) |
 
-源码包 `cambold_sdk` 包含公开头文件、示例 `examples/camera.c` 和依赖。构建需要 CMake ≥ 3.16、C11 / C++17 编译器，C 工程也需启用 CXX。SDK 当前生成静态库；Python / C# / Rust 等语言可通过符合 C ABI 的共享库封装调用。
+构建 SDK 需要 CMake 3.16 或更高版本，以及支持 C11 和 C++17 的编译器。C 工程也需在 CMake 中启用 `CXX`。Python、C# 和 Rust 应用可将 SDK 静态库封装成提供 C 接口的动态库。
 
 ## 编译示例
 
 ### SDK 自带示例
 
-SDK 源码从 [camboldvision/cambold_sdk](https://github.com/camboldvision/cambold_sdk) 下载。Windows 编译环境、终端选择和源码下载方法见[第一章](chapter-1.md#上位机源码编译)。以下在包含 `cambold_sdk` 的工作目录执行，Windows 使用 **MSYS2 UCRT64**；Linux / macOS 使用本机终端。
+下载 [SDK 源码](https://github.com/camboldvision/cambold_sdk)，在 `cambold_sdk` 的上级目录编译并运行 `examples/camera.c`。Windows 使用 [MSYS2 UCRT64](chapter-1.md#上位机源码编译)，Linux 和 macOS 使用系统终端。运行示例前，关闭其他占用相机的程序。
+
+本章命令以 Windows 为例。Linux 和 macOS 用户运行示例时去掉 `.exe` 后缀。macOS 的 USB 采集命令需加 [`sudo`](chapter-1.md#macos)。
 
 ```bash
 cmake -S cambold_sdk -B build/sdk-usb -G Ninja -DCB_SDK_BACKEND=USB -DCB_SDK_BUILD_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
@@ -25,11 +25,16 @@ cmake --build build/sdk-usb --parallel 4
 ./build/sdk-usb/examples/cb_camera_example.exe 10 1 1 0
 ```
 
-参数依次为**秒数、IMU、视频、深度**，开关填 `0` / `1`；时间为 `0` 或省略时持续运行，Ctrl+C 退出。`10 0 1 1` 可测试视频与深度。Linux / macOS 去掉 `.exe`，macOS 运行时加 `sudo`；权限说明见[第一章](chapter-1.md#linux-与-macos)。运行前关闭其他电脑端相机程序。
+示例按下表的顺序读取命令行参数。上例采集 10 秒 IMU 数据和视频。要读取 10 秒灰度校正图，可将参数改为 `10 0 0 0 1 0`。
+
+| 参数位置 | 功能 | 取值 |
+| --- | --- | --- |
+| 1 | 运行时长（秒） | 省略或填 `0` 时持续运行，按 `Ctrl+C` 退出 |
+| 2、3、4 | 依次控制 IMU、视频和深度输出 | `1` 开启，`0` 关闭 |
+| 5 | [双目校正图](#双目校正图) | `0` 关闭，`1` 输出 GRAY8，`3` 输出 RGB24 |
+| 6 | 接收 SLAM 位姿 | `1` 注册位姿回调，`0` 关闭。示例本身不会启动 SLAM |
 
 ### 文件输出示例
-
-此示例可查询配置、读取 IMU、保存一帧原始双目 JPEG，或保存视差和彩色点云。
 
 新建 `my_camera_app` 目录，放入 SDK 源码，并创建 `CMakeLists.txt` 和 `main.cpp`：
 
@@ -61,7 +66,7 @@ endif()
 展开下方代码，保存为 `main.cpp`。
 
 <details>
-<summary>main.cpp：连接、IMU、JPEG 与点云文件输出</summary>
+<summary>main.cpp：连接、IMU、H.264 与点云文件输出</summary>
 
 ```cpp
 // User example: USB discovery, asynchronous requests, image, IMU and disparity.
@@ -163,7 +168,7 @@ public:
   }
 };
 
-struct JpegCapture {
+struct H264Capture {
   std::mutex mutex;
   std::condition_variable ready;
   int skip = 15;
@@ -171,21 +176,21 @@ struct JpegCapture {
   uint32_t exposure[2]{}, width = 0, height = 0;
   std::vector<uint8_t> bytes;
 };
-static void on_jpeg(const cb_video_frame *frame, void *user) {
-  auto &s = *static_cast<JpegCapture *>(user);
+static void on_h264(const cb_video_frame *frame, void *user) {
+  auto &s = *static_cast<H264Capture *>(user);
   std::lock_guard<std::mutex> lock(s.mutex);
   if (s.skip) { --s.skip; return; }
   if (!s.bytes.empty() || !(frame->flags & CB_VIDEO_TIMESTAMP_VALID)) return;
-  // The SDK owns frame->jpeg. Copy before returning from the callback.
-  s.bytes.assign(frame->jpeg, frame->jpeg + frame->jpeg_size);
+  // The SDK owns frame->h264. Copy before returning from the callback.
+  s.bytes.assign(frame->h264, frame->h264 + frame->h264_size);
   s.sequence = frame->sequence; s.timestamp = frame->timestamp_monotonic_ns;
   s.exposure[0] = frame->exposure_us[0]; s.exposure[1] = frame->exposure_us[1];
   s.width = frame->width; s.height = frame->height;
   s.ready.notify_all();
 }
-static void save_jpeg(const std::string &path) {
-  JpegCapture data;
-  cb_video_config config{}; config.callback = on_jpeg; config.user = &data;
+static void save_h264(const std::string &path) {
+  H264Capture data;
+  cb_video_config config{}; config.callback = on_h264; config.user = &data;
   cb_video_t *raw = nullptr;
   if (cb_video_open(&config, &raw)) throw std::runtime_error("UVC open failed");
   std::unique_ptr<cb_video_t, decltype(&cb_video_close)> uvc(raw, cb_video_close);
@@ -196,8 +201,8 @@ static void save_jpeg(const std::string &path) {
     throw std::runtime_error("UVC frame timed out");
   std::ofstream file(path, std::ios::binary);
   file.write(reinterpret_cast<const char *>(data.bytes.data()), data.bytes.size());
-  if (!file) throw std::runtime_error("Cannot write JPEG file");
-  std::cout << "JPEG " << data.width << 'x' << data.height << " sequence=" << data.sequence
+  if (!file) throw std::runtime_error("Cannot write H.264 file");
+  std::cout << "H.264 " << data.width << 'x' << data.height << " sequence=" << data.sequence
             << " timestamp_ns=" << data.timestamp << " exposure_us=" << data.exposure[0]
             << ',' << data.exposure[1] << " file=" << path << '\n';
 }
@@ -303,7 +308,7 @@ int main(int argc, char **argv) {
   try {
     const std::string action = argc > 1 ? argv[1] : "help";
     if (action == "help" || action == "--help") {
-      std::cout << "cambold_example info | imu [seconds] | image FILE.jpg | depth PREFIX\n";
+      std::cout << "cambold_example info | imu [seconds] | image FILE.h264 | depth PREFIX\n";
       return 0;
     }
     if (action != "info" && action != "imu" && action != "image" && action != "depth")
@@ -319,7 +324,7 @@ int main(int argc, char **argv) {
       std::cout << "\nstereo_flags=" << s.flags << " focal_px=" << s.focal_px << " message=" << s.message << '\n';
       for (uint32_t i = 0; i < s.mode_count; ++i)
         std::cout << "mode=" << device.state.modes[i].id << ' ' << device.state.modes[i].width << 'x' << device.state.modes[i].height << " model_type=" << device.state.modes[i].model_type << " projection=" << device.state.modes[i].projection << " max_fps=" << device.state.modes[i].max_fps << '\n';
-    } else if (action == "image") save_jpeg(argv[2]);
+    } else if (action == "image") save_h264(argv[2]);
     else if (action == "imu") read_imu(device, argc > 2 ? std::max(1, std::min(60, std::stoi(argv[2]))) : 5);
     else save_depth(device, argv[2]);
     return 0;
@@ -329,26 +334,29 @@ int main(int argc, char **argv) {
 
 </details>
 
-在 **`my_camera_app` 目录**打开前述终端，构建并运行：
+在 `my_camera_app` 目录中编译并运行示例。
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 ./build/cambold_example.exe info
 ./build/cambold_example.exe imu 5
-./build/cambold_example.exe image stereo.jpg
+./build/cambold_example.exe image stereo.h264
 ./build/cambold_example.exe depth sample
 ```
 
-Linux / macOS 去掉 `.exe`，macOS 运行命令前加 `sudo`。程序在终端显示执行结果，将文件保存到当前目录。
+| 命令参数 | 输出 |
+| --- | --- |
+| `info` | 在终端显示当前配置、可选帧率和深度模式 |
+| `imu 5` | 采集 5 秒 IMU 数据，在终端显示采样结果 |
+| `image stereo.h264` | 将一帧左右拼接的双目图像保存为 `stereo.h264` |
+| `depth sample` | 生成视差图 `sample.f16`（FP16）、颜色图 `sample.ppm`、元数据文件 `sample.json`（尺寸、时间戳和几何参数）和彩色点云 `sample.ply` |
 
-`image` 保存原始双目拼接 JPEG。`depth` 生成 `sample.f16`（FP16 视差）、`sample.ppm`（颜色）、`sample.json`（尺寸、时间戳与几何参数）和 `sample.ply`（彩色点云），点云保留距离 0.03～10 m 的有效点。深度计算需要有效标定和模型，并可能按当前档位降低相机帧率。程序退出时尝试关闭本次启用的 IMU 上传与深度输出。
-
-开发应用时可沿用此 CMake 结构，替换 `main.cpp`。
+程序将文件写入当前目录。`depth` 需要有效的标定参数和深度模型，点云只保留距离为 0.03～10 m 的有效点。相机按深度模式限制帧率。退出时，程序会请求关闭本次启用的 IMU 上传和深度输出。
 
 ### 多设备枚举与打开示例
 
-以下示例先列出设备，再按指定的设备 ID 建立控制连接。沿用[文件输出示例](#文件输出示例)的 `CMakeLists.txt`，将 `main.cpp` 替换为以下代码后重新编译。
+沿用[文件输出示例](#文件输出示例)的 `CMakeLists.txt`，用以下代码替换 `main.cpp` 并重新编译。程序列出已连接的相机，再按设备 ID 打开指定相机。
 
 ```cpp
 #include "cb_sdk.h"
@@ -429,17 +437,19 @@ int main(int argc, char **argv)
 .\build\cambold_example.exe "device_id"
 ```
 
-Linux / macOS 使用对应可执行文件路径，macOS 的 USB 权限要求见[第一章](chapter-1.md#linux-与-macos)。设备插拔后重新枚举，按序列号识别相机，使用本次枚举返回的 ID 打开。
+插拔设备后，应用需重新枚举设备，按序列号识别相机，再用本次枚举返回的 ID 打开相机。
 
 同时连接多台相机时，为每台相机分别创建 `cb_t` 句柄。需要图像时，用 `cb_video_open_ex()` 的 `host` 关联该相机的控制句柄，确保控制与视频来自同一设备。不同设备的时间戳分别属于各自的单调时钟。
 
 ## 调用约定
 
-![SDK 连接与关闭流程](assets/images/sdk-lifecycle.svg)
+![SDK 连接与关闭流程](assets/images/sdk-lifecycle.webp)
 
-应用应先将选项结构体清零。带 `struct_size` 的结构体还需设置 `struct_size = sizeof(结构体变量)`，保留字段维持为零。调用 `cb_open()` 或 `cb_open_ex()` 并等待连接后，再查询能力、配置参数和订阅数据。视频句柄独立创建和关闭。SDK 在断线后自动重连；重连后，应用需重新查询能力、建立订阅、发送所需命令，并清理旧帧号和时间缓存。
+应用先将选项结构体清零。对于带 `struct_size` 字段的结构体，将该字段设为 `sizeof(结构体变量)`。调用 `cb_open()` 或 `cb_open_ex()` 建立连接后，应用可查询设备能力、设置参数和订阅数据。应用需单独创建和关闭视频句柄。
 
-普通控制请求使用 `cb_next_request_id()` 生成请求号，返回 0 表示请求已排队。应用按请求号匹配执行结果：
+SDK 断线后会自动重连并恢复位姿订阅。应用需清除旧帧号和时间戳缓存，重新查询设备能力，恢复其他订阅和输出设置。
+
+应用调用 `cb_next_request_id()` 生成请求号。普通控制接口返回 `0` 时，SDK 已将请求加入队列。应用按请求号查询执行结果。
 
 | 操作 | 结果来源 |
 | --- | --- |
@@ -449,10 +459,10 @@ Linux / macOS 使用对应可执行文件路径，macOS 的 USB 权限要求见[
 
 | 数据 | 内存与线程规则 |
 | --- | --- |
-| 事件 `payload` / `text`、视频 `jpeg` | 借用 SDK 内存，只在回调期间有效；保留时先复制 |
+| 事件 `payload`、`text` 及视频 `h264`、`jpeg` | SDK 管理这些缓冲区。应用如需保留数据，须在回调返回前复制 |
 | getter 输出缓冲 | 应用分配、释放；各容量单位见对应接口 |
 | SLAM JSON | SDK 分配，用 `cb_slam_free_json()` 释放 |
-| 回调 | 可能并发；只复制或入队，耗时处理与关闭操作放在应用线程 |
+| 回调 | 不同回调可并发执行。应用线程负责耗时操作和关闭句柄 |
 
 退出前，应用先停止读取线程，再关闭视频与控制句柄。SDK 在后台接收图像、IMU、深度和状态，getter 读取本地缓存。
 
@@ -474,14 +484,21 @@ Linux / macOS 使用对应可执行文件路径，macOS 的 USB 权限要求见[
 
 ## 连接与设备控制 API
 
-### cb_sdk_version_numbers
+### cb_sdk_version
 
 ```c
 const char *cb_sdk_version(void);
+```
+
+该函数返回当前链接的 SDK 版本字符串。SDK 管理该字符串，应用无需释放。
+
+### cb_sdk_version_numbers
+
+```c
 void cb_sdk_version_numbers(int *major, int *minor, int *patch);
 ```
 
-查询当前链接的 SDK 版本。`cb_sdk_version()` 返回 SDK 持有的版本字符串，调用者无需释放；`cb_sdk_version_numbers()` 分别填入主、次、修订版本号，不需要的输出可传 NULL。固件的协议版本通过 `cb_get_device_info()` 查询。
+该函数分别写入主版本号、次版本号和修订号。不需要的输出参数可传 `NULL`。调用 `cb_get_device_info()` 可查询固件协议版本。
 
 ### cb_enumerate_devices
 
@@ -517,7 +534,7 @@ int cb_open_ex(const cb_open_options *options, cb_t **out_host);
 void cb_close(cb_t *host);
 ```
 
-关闭并释放控制句柄，NULL 可安全传入。关闭顺序见[调用约定](#调用约定)。
+该函数关闭并释放控制句柄。参数可传 `NULL`。关闭顺序见[调用约定](#调用约定)。
 
 ### cb_connected
 
@@ -591,6 +608,8 @@ int cb_get_device_info(const cb_t *host, cb_device_info *out_info);
 
 将输出结构体清零并设置 `struct_size` 后调用，成功返回 0。读取缓存中的设备 ID、序列号、产品名、板卡名、后端、协议版本、能力位、IMU 采样率、视频尺寸和默认帧率。握手前部分字段可能未填入；连接后按 `capabilities` 判断可用功能，能力常量定义于 `cb_protocol.h`。
 
+相机支持 `CB_CAP_OTA_VERSION` 时，`ota_version` 返回上次成功安装的 OTA 包版本。相机没有升级记录或不支持版本查询时，该字段为空字符串。
+
 ### cb_request_metrics
 
 ```c
@@ -645,7 +664,7 @@ int cb_decode_frame_rates(const uint8_t *, size_t, uint32_t *rates, size_t *coun
 int cb_set_imu_output(cb_t *host, int enable, uint64_t request_id);
 ```
 
-`enable=0` 关闭本连接上传，非零开启；开机默认关闭。USB 稠密 SLAM 时开启返回 `-EBUSY`，LOCAL 允许同时运行。
+`enable` 控制当前连接的 IMU 数据上传。`0` 表示关闭，非零值表示开启。相机开机时默认关闭上传。稠密重建期间，USB 连接的开启请求返回 `-EBUSY`，LOCAL 连接仍可接收 IMU 数据。
 
 ### cb_set_frame_rate
 
@@ -653,16 +672,16 @@ int cb_set_imu_output(cb_t *host, int enable, uint64_t request_id);
 int cb_set_frame_rate(cb_t *host, uint32_t fps, uint64_t request_id);
 ```
 
-`fps` 从设备档位表选择，持久保存并影响全设备。深度或 SLAM 运行时可能限制修改。
+应用从相机支持的帧率列表中选择 `fps`。相机保存该设置，所有连接共用同一帧率。深度计算或 SLAM 运行期间，相机会限制可选帧率。
 
 ## 图像与 IMU
 
-视频回调返回左右并排的 JPEG，解码后可拆分左右图像。应用从 `width` / `height` 读取尺寸，按 `flags` 检查源时间戳与曝光参数的有效性。
+SDK 默认通过视频回调逐帧传递 H.264 数据。每帧都可以独立解码。`width` 和 `height` 表示拼接图像的总宽度和高度。解码后，应用沿图像中线将左右两幅图像分开。
 
 ```c
 static void on_image(const cb_video_frame *f, void *user)
 {
-    /* 在此复制 f->jpeg，共 f->jpeg_size 字节，交给应用线程处理。 */
+    /* 从 f->h264 复制 f->h264_size 字节，交给应用线程解码。 */
 }
 
 cb_video_t *video = NULL;
@@ -674,7 +693,7 @@ if (rc == 0) rc = cb_video_start(video, error, sizeof(error));
 /* 结束时在应用线程调用 cb_video_close(video)。 */
 ```
 
-应用在 `cb_config.callback` 中设置事件回调，连接后开启 IMU 上传，收到 `CB_EVENT_IMU_BATCH` 时调用 `cb_decode_imu_batch()`。缓冲不足时，按回填数量扩容，并在 payload 有效期间重新解码。
+应用在 `cb_config.callback` 中注册事件回调，连接相机后调用 `cb_set_imu_output()` 开启 IMU 上传。回调收到 `CB_EVENT_IMU_BATCH` 事件时，调用 `cb_decode_imu_batch()` 解析样本。
 
 图像、IMU、深度和位姿的时间戳均来自**板端单调时钟，单位为纳秒**。图像时间对应左目曝光中点，深度保留源图像时间。应用使用时间戳关联不同数据流；相机重启后，单调时钟重新开始计时。接入 ROS 时，应用需建立设备单调时钟与 ROS 时钟的映射。
 
@@ -684,7 +703,7 @@ if (rc == 0) rc = cb_video_start(video, error, sizeof(error));
 int cb_video_open(const cb_video_config *config, cb_video_t **out_uvc);
 ```
 
-创建独立视频句柄，`config` 可为 NULL。创建成功后调用 `cb_video_start()` 开始采集。
+该函数创建视频句柄。`config` 可传 `NULL`。创建成功后，调用 `cb_video_start()` 启动采集。
 
 ### cb_video_open_ex
 
@@ -692,7 +711,9 @@ int cb_video_open(const cb_video_config *config, cb_video_t **out_uvc);
 int cb_video_open_ex(const cb_video_open_options *options, cb_video_t **out_uvc);
 ```
 
-将 `options` 清零并设置 `struct_size`。设置已连接的 `host`，或显式填写 `device_id`，将图像绑定到目标相机；同时填写时以 `device_id` 为准。`callback` / `user` 指定图像回调，`preferred_width` / `preferred_height` 为期望视频尺寸，零值使用默认选择。创建后调用 `cb_video_start()`。
+应用先将 `options` 清零并设置 `struct_size`，再通过 `host` 或 `device_id` 指定相机。两者同时指定时，SDK 优先使用 `device_id`。`callback` 和 `user` 分别指定视频回调及其用户数据。`preferred_width` 和 `preferred_height` 指定期望的视频尺寸，设为 `0` 时由 SDK 选择。创建句柄后，调用 `cb_video_start()` 启动采集。
+
+兼容 MJPEG 相机时，将 `options.flags` 设为 `CB_VIDEO_ALLOW_MJPEG`。SDK 优先选择 H.264。相机输出 MJPEG 时，回调通过 `jpeg` 和 `jpeg_size` 提供图像数据，此时 `h264` 为 `NULL`。
 
 ### cb_video_start
 
@@ -700,7 +721,7 @@ int cb_video_open_ex(const cb_video_open_options *options, cb_video_t **out_uvc)
 int cb_video_start(cb_video_t *uvc, char *error, size_t error_capacity);
 ```
 
-开始回调 JPEG。可用 `error=NULL`、`error_capacity=0` 忽略错误文本；失败尽可能填入 NUL 结尾文本。
+SDK 启动视频采集，成功时返回 `0`，失败时返回负错误码。`error` 接收错误信息，`error_capacity` 指定缓冲区的字节数。只需错误码时，这两个参数分别传 `NULL` 和 `0`。
 
 ### cb_video_stop
 
@@ -708,7 +729,7 @@ int cb_video_start(cb_video_t *uvc, char *error, size_t error_capacity);
 void cb_video_stop(cb_video_t *uvc);
 ```
 
-停止采集并保留句柄，后续可再次调用 `cb_video_start()`。NULL 可安全传入。
+该函数停止采集并保留视频句柄。应用可调用 `cb_video_start()` 恢复采集。`uvc` 可传 `NULL`。
 
 ### cb_video_close
 
@@ -716,7 +737,7 @@ void cb_video_stop(cb_video_t *uvc);
 void cb_video_close(cb_video_t *uvc);
 ```
 
-停止视频并释放句柄；NULL 可安全传入。
+该函数停止采集并释放视频句柄。`uvc` 可传 `NULL`。
 
 ### cb_video_running
 
@@ -732,7 +753,7 @@ int cb_video_running(const cb_video_t *uvc);
 int cb_decode_imu_batch(const uint8_t *payload, size_t payload_size, cb_imu_sample *out_samples, size_t *inout_sample_count);
 ```
 
-`count` 输入样本数组的元素容量，成功后回填实际数量。数组为 NULL 或容量不足时，返回 `-ENOSPC` 并回填所需数量；数据格式无效时返回 `-EINVAL`。
+调用前，将 `*inout_sample_count` 设为 `out_samples` 的元素容量。解码成功后，SDK 将实际样本数写回该参数。数组为空或容量不足时，函数返回 `-ENOSPC` 并写回所需容量。应用需在回调返回前扩容并重新解码。数据格式无效时，函数返回 `-EINVAL`。
 
 ### cb_decode_frame_meta
 
@@ -740,7 +761,66 @@ int cb_decode_imu_batch(const uint8_t *payload, size_t payload_size, cb_imu_samp
 int cb_decode_frame_meta(const uint8_t *payload, size_t payload_size, cb_frame_meta *out_frames, size_t *inout_frame_count);
 ```
 
-解码图像元数据批次，`count` 输入元素容量。成功后回填实际数量，返回 `-ENOSPC` 时回填所需数量。视频回调提供对应 JPEG。
+该函数批量解码图像元数据。调用前，将 `*inout_frame_count` 设为 `out_frames` 的元素容量。解码成功后，SDK 写回实际帧数。数组为空或容量不足时，函数返回 `-ENOSPC` 并写回所需容量。应用可通过 `sequence` 将元数据与视频帧配对。
+
+## 双目校正图
+
+应用可以直接读取同步的左右校正图，无需开启深度计算或 UVC 视频。连接相机后，先调用 `cb_get_device_info()`，确认 `capabilities` 包含 `CB_CAP_RECTIFIED_STEREO`。
+
+### cb_set_rectified_stereo
+
+```c
+int cb_set_rectified_stereo(cb_t *host, enum cb_rectified_format format, uint64_t request_id);
+```
+
+该函数设置左右图像的输出格式。函数返回 `0` 后，等待与 `request_id` 匹配的 `CB_EVENT_RESULT`。确认 `result` 为 `0` 后，再按新格式读取图像。格式无效时函数返回 `-EINVAL`，设备不支持时返回 `-ENOTSUP`。
+
+| `format` | 输出 |
+| --- | --- |
+| `CB_RECTIFIED_GRAY8` | 8 位灰度，每个像素占 1 字节 |
+| `CB_RECTIFIED_RGB24` | 每个像素占 3 字节，依次为 R、G、B |
+| `CB_RECTIFIED_OFF` | 停止输出双目校正图 |
+
+### cb_get_rectified_stereo
+
+```c
+int cb_get_rectified_stereo(cb_t *host, uint64_t after_id, cb_rectified_stereo *info,
+                            uint8_t *left, size_t left_capacity,
+                            uint8_t *right, size_t right_capacity);
+```
+
+该函数将最新一对完整图像复制到两个互不重叠的缓冲区。`info` 必须指向有效的 `cb_rectified_stereo` 结构体。首次读取、重连或重新启动图像流时，将 `after_id` 设为 `0`。
+
+| 返回值 | 应用操作 |
+| --- | --- |
+| `0` | 处理左右图像。下次读取时将 `after_id` 设为本次的 `info->frame_id` |
+| `-EAGAIN` | 暂无更新的图像对，稍后重试 |
+| `-ENOSPC` | 任一缓冲区为空或容量不足。SDK 填写 `info`，两幅图像都不会复制。为左右图各分配 `info->eye_bytes` 字节，保持原来的 `after_id` 重试 |
+| `-EINVAL` | 检查句柄、`info` 和两块缓冲区的地址范围 |
+
+首次调用可将 `left` 和 `right` 都设为 `NULL`，两个容量都设为 `0`。等相机输出图像后，按 `-ENOSPC` 返回的尺寸分配内存。完整示例见 `examples/camera.c`。
+
+### cb_decode_rectified_stereo
+
+```c
+int cb_decode_rectified_stereo(const uint8_t *payload, size_t size, cb_rectified_stereo *info,
+                               const uint8_t **left, const uint8_t **right);
+```
+
+在 `CB_EVENT_RECTIFIED_STEREO` 回调中，传入事件的 `payload` 和 `payload_size`。函数成功时返回 `0`，填写 `info`，并将左右图像的只读地址写入 `*left` 和 `*right`。只读取元数据时，最后两个参数均可传 `NULL`。数据格式无效时返回 `-EINVAL`。
+
+图像指针仅在回调期间有效。应用如需在其他线程处理图像，应在回调返回前复制每幅图的 `info->eye_bytes` 字节。
+
+### 双目校正图的帧信息
+
+| `cb_rectified_stereo` 字段 | 含义 |
+| --- | --- |
+| `frame_id`、`timestamp_monotonic_ns` | 图像对的帧号独立于 UVC 序号。时间戳对应左目曝光中点，与 IMU 共用单调时钟，单位为纳秒 |
+| `format`、`width`、`height` | 输出格式和单幅图像的宽、高，尺寸单位为像素 |
+| `stride`、`eye_bytes` | 每行的字节数和单幅图像的总字节数 |
+| `generation`、`projection` | 校正配置版本。投影值 `0` 表示针孔投影，`1` 表示绕 X 轴的圆柱投影 |
+| `fx`、`fy`、`cx`、`cy`、`baseline_m`、`vertical_fov` | 投影参数、基线长度（米）和垂直视场角（度）。针孔投影的视场角字段为 `0` |
+| `body_from_left`、`body_from_right` | 从左右校正相机坐标系到 IMU 坐标系的 4 × 4 变换矩阵，按行存储，平移单位为米 |
 
 ## 深度 API
 
@@ -906,7 +986,9 @@ int cb_disparity_to_point(const cb_disparity *, float u, float v, float disparit
 
 ## SLAM API
 
-SLAM 通道握手就绪后，应用调用 `cb_slam_start()`，指定地图名、初始模式和稠密开关。初始模式包括 `CB_SLAM_NEW` / `CB_SLAM_RESUME` / `CB_SLAM_LOCALIZATION`。运行中地图名保持固定。停止建图后，等待保存完成再操作地图文件。
+同一时刻只有一个连接能控制 SLAM。所有连接共用相机的帧率和几何参数。
+
+SLAM 通道就绪后，应用调用 `cb_slam_start()` 启动任务。以下示例新建地图 `office_1` 并关闭稠密重建。
 
 ```c
 cb_slam_options options = {0};
@@ -917,15 +999,13 @@ int rc = cb_slam_start(camera, &options);
 /* 通过 JSON 确认运行状态，结束时 cb_slam_stop(camera)。 */
 ```
 
-`cb_slam_set_processing(camera, 1, 0)` 切换到稀疏建图，`(camera, 0, 0)` 暂停后端，`(camera, 1, 1)` 恢复稠密建图。切换期间保留前端状态和已有地图；关闭后端时同时关闭稠密，重新开启后只处理新帧。应用应等待 `processing_options_pending` 清除并核对实际选项，再发送下一次切换。
-
-USB 稠密运行限制本连接 IMU 上传，LOCAL 不限制。同一时刻由一个连接控制 SLAM；其他 LOCAL 连接可继续采集。帧率和几何配置对全设备生效。
-
 ### 位姿与增量地图
 
-`cb_slam_get_pose()` 读取按 200 Hz 更新的最新位姿缓存，中间样本会被后续样本覆盖。应用比较时间戳以识别新样本，在 `run_id` / `epoch` 变化时清理历史或分段记录。
+SLAM 完成初始化后，默认以 **200 Hz** 输出位姿。加载已有地图时，相机在重定位成功后开始输出地图坐标系下的位姿。`state.capabilities` 包含 `multi_client_pose` 时，最多 4 个 LOCAL 连接和 1 个 USB 连接可同时接收位姿。
 
-订阅后，由**一个消费者**调用 `cb_slam_poll_json()` 获取并消费图像与 `map_delta`；其他线程通过 `cb_slam_get_json()` 读取状态快照。应用应先处理完一次 poll 返回的全部更新，再统一绘制。
+应用可[注册回调](#cb_slam_set_pose_callback)连续接收位姿，也可[读取最新位姿](#cb_slam_get_pose)。记录轨迹时，若 `run_id` 或 `epoch` 发生变化，应用需新建轨迹段。
+
+应用订阅地图后，按 `map_delta.updates` 的顺序处理本批更新，再绘制地图。
 
 | `map_delta` 操作 | 应用处理 |
 | --- | --- |
@@ -934,11 +1014,9 @@ USB 稠密运行限制本连接 IMU 上传，LOCAL 不限制。同一时刻由�
 | `pose` | 更新 `id` 对应的 `p` / `q`，同时应用于该关键帧的两层点云 |
 | `erase` | 删除对应关键帧及其两层点云 |
 
-更新列表位于 `updates`。`clouds.dense` 和 `clouds.sparse` 分别包含该层的 `count` 和 `xyzrgb16`。`xyzrgb16` 为 base64，每点 16 字节：小端 float32 XYZ、RGB888、1 字节填充；坐标位于该关键帧设备惯性参考系，应用关键帧位姿后得到地图坐标。
+`clouds.dense` 和 `clouds.sparse` 分别保存稠密点云和稀疏点云。每层的 `count` 表示点数，`xyzrgb16` 保存 Base64 编码的点数据。解码后，每个点占 16 字节，依次为三个小端 `float32` 坐标、RGB888 颜色和一个填充字节。应用根据关键帧位姿，将点从该关键帧的 IMU 坐标系变换到地图坐标系。
 
-每个关键帧使用统一的更新规则，与建图方式和关键帧来源无关。未包含在 `clouds` 中的图层保持原样；某层的 `count=0` 只清空该层。仅含 `id`、`p`、`q` 的更新用于建立关键帧或更新位姿，保留两层点云。
-
-状态 JSON 含 `state`、`pose`、`map_catalog` 和界面字段说明 `descriptors`；按实际返回解析可选字段。64 位标识和时间可用十进制字符串表示，JavaScript 用字符串或 BigInt 保留精度。
+某层的 `count` 为 `0` 时，应用清空该层。更新中省略的图层保留原数据。仅含 `id`、`p` 和 `q` 的更新只创建关键帧或修改其位姿。
 
 ### cb_slam_start
 
@@ -946,7 +1024,22 @@ USB 稠密运行限制本连接 IMU 上传，LOCAL 不限制。同一时刻由�
 int cb_slam_start(cb_t *, const cb_slam_options *);
 ```
 
-发送启动请求，options 指定地图名、模式与稠密开关；通道未就绪为 `-ENOTCONN`。加载地图可能调整相机配置。
+`options` 指定地图名称、初始模式和稠密重建开关。`map_mode` 可选 `CB_SLAM_NEW`（新建地图）、`CB_SLAM_RESUME`（继续建图）或 `CB_SLAM_LOCALIZATION`（纯定位）。运行期间地图名称保持不变。加载已有地图时，相机恢复地图记录的几何参数。通道尚未就绪时，函数返回 `-ENOTCONN`。
+
+### cb_slam_start_with_hfnet
+
+```c
+int cb_slam_start_with_hfnet(cb_t *host, const cb_slam_options *options, int use_hfnet);
+```
+
+选择本次 SLAM 运行的特征提取和跟踪方式。`options` 的用法见 [cb_slam_start](#cb_slam_start)。
+
+| `use_hfnet` | 启动方式 |
+| --- | --- |
+| `1` | 使用默认的神经网络特征，与 `cb_slam_start()` 相同 |
+| `0` | 在 CPU 上使用 FAST 角点、LK 光流和 ORB 词袋。稠密重建仍可使用 NPU |
+
+应用只能在启动时选择该模式。继续建图或纯定位时，请沿用创建地图时的设置。选择 `0` 前，检查 `state.capabilities` 是否包含 `start_fast_orb`。设备不支持该模式时，函数返回 `-ENOTSUP`。传入其他模式值时，函数返回 `-EINVAL`。函数返回 `0` 后，通过 `state.last_result` 和运行状态确认启动结果。
 
 ### cb_slam_stop
 
@@ -954,7 +1047,7 @@ int cb_slam_start(cb_t *, const cb_slam_options *);
 int cb_slam_stop(cb_t *);
 ```
 
-请求停止。全程纯定位时原地图保持不变。本次运行有建图更新时，即使最后切到纯定位也要确认 `map_saved`。
+应用调用该函数请求停止 SLAM。若本次运行更新了地图，等待 `map_saved` 变为真后再操作地图文件。全程使用纯定位模式时，原地图保持不变。
 
 ### cb_slam_save_map
 
@@ -962,11 +1055,19 @@ int cb_slam_stop(cb_t *);
 int cb_slam_save_map(cb_t *);
 ```
 
-确认 `state.capabilities` 包含 `runtime_map_save`。有关键帧且 `state.map_pending_save` 为真时，调用该接口保存当前地图。暂停后端或切到纯定位后也能保存之前的建图结果。保存时建图后端短暂暂停接收新帧，VIO 继续跟踪，地图名、模式、`run_id` 和 `epoch` 保持不变。
+当 `state.capabilities` 包含 `runtime_map_save`，地图已有关键帧且 `state.map_pending_save` 为真时，应用可调用该函数保存地图。暂停后端或切换到纯定位后，应用仍可保存之前的建图结果。
 
-返回 0 表示请求已排队。通过 `cb_slam_get_json()` 查看 `state.map_saving` 和 `state.last_result`。核对本次 `SAVE_MAP` 的 `status` 为 `completed`，或确认本轮的 `state.map_save_count` 较请求前增加。首次保存后地图列表自动刷新。继续建图会再次置位 `map_pending_save`，此时 `map_saved` 变为假。重复保存写入同一文件，正常停止仍会保存剩余更新。
+保存期间，建图后端短暂暂停接收新帧，VIO 继续跟踪。地图名称、运行模式、`run_id` 和 `epoch` 保持不变。
 
-空地图返回 `MAP_EMPTY`，未运行或仅加载地图且未建图时返回 `NOT_READY`。若结果为 `MAP_SAVE_FAILED`，请检查设备存储，确认仍在运行且有待保存更新后重试。
+函数返回 `0` 表示请求已入队。应用调用 `cb_slam_get_json()` 查询 `state.map_saving` 和 `state.last_result`。本次 `SAVE_MAP` 的 `status` 为 `completed`，或 `state.map_save_count` 较请求前增加，均表示保存成功。
+
+相机首次保存后会刷新地图列表，后续保存会更新同一文件。地图再次变化时，`map_pending_save` 变为真，`map_saved` 变为假。正常停止时，相机会保存剩余更新。
+
+| 操作结果 | 含义与处理 |
+| --- | --- |
+| `MAP_EMPTY` | 地图中还没有关键帧 |
+| `NOT_READY` | SLAM 尚未运行，或加载地图后尚未建图 |
+| `MAP_SAVE_FAILED` | 检查相机存储状态。若 SLAM 仍在运行且有待保存的更新，可重新提交请求 |
 
 ### cb_slam_set_map_mode
 
@@ -984,7 +1085,15 @@ int cb_slam_set_map_mode(cb_t *, uint32_t map_mode);
 int cb_slam_set_processing(cb_t *, int backend_enabled, int dense_reconstruction);
 ```
 
-异步切换后端与稠密开关，空闲时设置默认值。应用通过 `state.backend_enabled`、`dense_reconstruction` 和 `processing_options_pending` 确认生效，启动时通过 options 指定选项。
+空闲时，该函数设置默认值。运行时，应用通过以下参数组合切换处理方式。
+
+| `backend_enabled` | `dense_reconstruction` | 相机行为 |
+| --- | --- | --- |
+| 0 | 0 | 暂停建图后端，前端继续跟踪 |
+| 1 | 0 | 稀疏建图 |
+| 1 | 1 | 稠密建图 |
+
+切换时，相机保留前端状态和已有地图。重新开启后端后，相机只处理新帧。应用需等待 `state.processing_options_pending` 变为假，核对 `state.backend_enabled` 和 `state.dense_reconstruction` 后再提交下一次请求。
 
 ### cb_slam_set_elevator
 
@@ -1016,7 +1125,20 @@ int cb_slam_subscribe(cb_t *, int preview, int map);
 int cb_slam_imu_upload_blocked(cb_t *);
 ```
 
-先检查负错误码；有效调用中非零表示限制上传，0 表示允许。LOCAL 始终为 0；解除限制后需应用重新开启上传。
+函数返回 `1` 表示相机暂停上传 IMU 数据，返回 `0` 表示允许上传，负值表示调用失败。LOCAL 连接始终返回 `0`。USB 连接解除限制后，应用需调用 `cb_set_imu_output()` 重新开启上传。
+
+### cb_slam_set_pose_callback
+
+```c
+typedef void (*cb_slam_pose_callback)(const cb_slam_pose *pose, void *user);
+int cb_slam_set_pose_callback(cb_t *, cb_slam_pose_callback callback, void *user);
+```
+
+每个句柄可注册一个位姿回调。注册成功后，函数返回 `0`，SDK 自动订阅位姿。只接收位姿的应用无需调用 `cb_slam_start()` 或 `cb_slam_subscribe()`。
+
+SLAM 接收线程每收到一个新的有效位姿，就按接收顺序将该位姿和注册时指定的 `user` 传给回调函数。`pose` 指针仅在回调执行期间有效。异步处理时，先复制 `*pose`，再交给应用线程处理。阻塞操作和 `cb_close()` 应在应用线程执行。
+
+将 `callback` 设为 `NULL` 可注销回调。应用线程替换或注销回调时，函数会等待当前回调执行完毕。回调也可自行注销。注销后，应用仍可调用 `cb_slam_get_pose()` 读取位姿缓存。
 
 ### cb_slam_get_pose
 
@@ -1024,7 +1146,7 @@ int cb_slam_imu_upload_blocked(cb_t *);
 int cb_slam_get_pose(cb_t *, cb_slam_pose *);
 ```
 
-复制最新有效位姿；初始化、地图对齐前或断线无有效值时为 `-EAGAIN`。读取不消费缓存。
+该函数将最新的有效位姿复制到应用提供的结构体中，并保留缓存。应用轮询时，可比较 `timestamp_monotonic_ns` 判断位姿是否更新。尚无有效位姿或连接断开时，函数返回 `-EAGAIN`。
 
 ### cb_slam_get_json
 
@@ -1032,7 +1154,7 @@ int cb_slam_get_pose(cb_t *, cb_slam_pose *);
 int cb_slam_get_json(cb_t *, char **out_json);
 ```
 
-分配 NUL 结尾的 UTF-8 状态快照，不消费待处理增量。
+SDK 返回以 NUL 结尾的 UTF-8 状态快照，并保留待处理的图像和地图增量。`state`、`pose`、`map_catalog` 和 `descriptors` 分别表示运行状态、位姿、地图目录和字段说明。JavaScript 应用可用字符串或 `BigInt` 保存 64 位标识和时间戳。
 
 ### cb_slam_poll_json
 
@@ -1040,7 +1162,7 @@ int cb_slam_get_json(cb_t *, char **out_json);
 int cb_slam_poll_json(cb_t *, char **out_json);
 ```
 
-分配 JSON 并消费待处理图像与地图增量，每个句柄限一个消费者。
+该函数返回状态 JSON，并取出待处理的图像和地图增量。每个句柄由一个线程负责读取增量。其他线程可调用 `cb_slam_get_json()` 查询状态。
 
 ### cb_slam_free_json
 
@@ -1048,7 +1170,7 @@ int cb_slam_poll_json(cb_t *, char **out_json);
 void cb_slam_free_json(char *);
 ```
 
-释放 get_json / poll_json 返回的字符串，每个指针释放一次，NULL 安全。
+应用调用该函数释放 `cb_slam_get_json()` 或 `cb_slam_poll_json()` 返回的字符串。每个指针只释放一次。参数可传 `NULL`。
 
 ### cb_slam_clear_view
 
@@ -1070,7 +1192,43 @@ int cb_calibration_command(cb_t *host, enum cb_calibration_action action,
                            uint64_t request_id);
 ```
 
-发送下表所列操作。`START_CAMERA` 操作必须传入 options：标签总数为 2～587，黑框边长为 (0,2] 米内的有限值，间距比为 [0,2] 内的有限值。其他操作可传 NULL。
+通过 `action` 选择[标定操作](#标定操作与报告)。`CB_CALIBRATION_START_CAMERA` 使用 Triple Sphere 模型和 AprilGrid 标定板，必须传入 `options`。默认限制为 2～587 个标签，黑框边长大于 0 且不超过 2 米，间距比为 0～2。相机提供 `calibration_targets` 时，按其中的限制填写。其他操作可将 `options` 设为 `NULL`。如需选择相机模型或使用 ChArUco，请调用下方的 `cb_calibration_start_camera()`。
+
+### cb_calibration_start_camera
+
+```c
+int cb_calibration_start_camera(cb_t *host, const cb_camera_calibration_options *options,
+                                uint64_t request_id);
+```
+
+该函数启动相机与 IMU 的联合采集。先确认相机已有有效的 IMU 噪声参数，发送 `CB_CALIBRATION_ENTER` 并等待相机进入标定模式。将 `cb_camera_calibration_options` 清零，设置 `options.struct_size = sizeof(options)`，再根据标定板填写以下字段。
+
+| 字段 | 填写方法 |
+| --- | --- |
+| `camera_model`、`camera_model_id` | `camera_model` 可选 `CB_CALIBRATION_TRIPLE_SPHERE` 或 `CB_CALIBRATION_KB4`。若填写 `camera_model_id`，SDK 优先使用该字符串。可选 ID 见标定状态中的 `camera_models` |
+| `target_type` | 选择 `CB_TARGET_APRILGRID` 或 `CB_TARGET_CHARUCO`。`CB_TARGET_CHESSBOARD` 仅用于极线校验 |
+| `rows`、`cols` | AprilGrid 填标签行列数。ChArUco 填包含外圈在内的全部方格行列数 |
+| `size_metres` | AprilGrid 填单个标签黑框的外边长，ChArUco 填单个方格的边长，单位均为米 |
+| `tag_spacing` | 仅用于 AprilGrid，填写相邻标签间隙与黑框边长的比值 |
+| `charuco_layout` | 左上角为黑格时选 `CB_CHARUCO_TOP_LEFT_BLACK`，为标记时选 `CB_CHARUCO_TOP_LEFT_MARKER`。列数为偶数时还可选 `CB_CHARUCO_AUTO` |
+| `charuco_dictionary` | 从标定状态的 `charuco_dictionaries` 中选择字典名称。留空时使用相机默认字典 |
+
+使用 KB4 或 ChArUco 前，确认设备支持 `CB_CAP_KB4_CHARUCO`。调用 `cb_get_calibration_status()` 可读取设备支持的模型、字典和 `calibration_targets` 中的尺寸限制。以下示例使用 6 行 6 列的 AprilGrid 标定板，标签黑框边长为 35.2 毫米。
+
+```c
+cb_camera_calibration_options options = {0};
+options.struct_size = sizeof(options);
+options.camera_model = CB_CALIBRATION_TRIPLE_SPHERE;
+options.target_type = CB_TARGET_APRILGRID;
+options.rows = 6;
+options.cols = 6;
+options.size_metres = 0.0352;
+options.tag_spacing = 0.3;
+uint64_t request_id = cb_next_request_id(host);
+int rc = cb_calibration_start_camera(host, &options, request_id);
+```
+
+函数返回 `0` 后，在 `CB_EVENT_CALIBRATION_STATUS` 中按 `request_id` 匹配回复，检查 JSON 的 `ok` 和 `error`。返回 `-EAGAIN` 时，等待设备更新标定状态后重试。返回 `-ENOTSUP` 时，检查设备支持的选项。返回 `-EINVAL` 时，检查结构体大小、标定板参数和布局。
 
 ### cb_get_calibration_status
 
@@ -1129,7 +1287,7 @@ int cb_request_calibration_report(cb_t *host,
 
 ## 终端 API
 
-USB 后端使用调试通道，LOCAL 后端按调用者权限创建私有 shell；两者与用户 ACM 通道独立。应用在命令末尾发送换行，通过终端输出判断执行结果。
+USB 后端通过 Bulk 调试接口连接相机的 Linux 终端。LOCAL 后端以调用者的权限创建独立的 Shell。两种后端均保留用户 ACM 串口。应用发送命令时需在末尾添加换行符，再读取终端输出判断执行结果。
 
 ### cb_debug_open
 
@@ -1153,7 +1311,7 @@ void cb_debug_close(cb_t *host);
 int cb_debug_write(cb_t *host, const uint8_t *data, size_t size);
 ```
 
-将 `size` 字节加入发送队列，成功返回 0。终端未打开时返回 `-ENODEV`，队列已满时返回 `-EAGAIN`；`size=0` 时 `data` 可为 NULL。
+SDK 将 `data` 中的 `size` 个字节加入发送队列。`size` 为 `0` 时，`data` 可传 `NULL`。成功时函数返回 `0`。终端未打开或连接已断开时返回 `-ENODEV`，队列空间不足时返回 `-EAGAIN`。
 
 ### cb_debug_read
 
@@ -1194,14 +1352,16 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 | `FRAME_META` / `IMU_BATCH` | 用对应批次解码函数读取 |
 | `DEVICE_CONFIG` / `STEREO_STATUS` | 用对应状态解码函数读取 |
 | `DISPARITY` | 配对帧解码或 getter |
+| `RECTIFIED_STEREO` | 用 `cb_decode_rectified_stereo()` 读取左右校正图和帧信息 |
 | `CALIBRATION_STATUS` | 标定状态、执行结果或报告分片 JSON |
-| `CALIBRATION_PREVIEW` | 预览到达通知，payload 含协议头，JPEG 通过 getter 提取 |
+| `CALIBRATION_PREVIEW` | 调用 `cb_get_calibration_preview()` 读取标定预览图 |
+| `EPIPOLAR_PREVIEW` | 调用 `cb_get_epipolar_preview()` 读取极线校验预览图和统计数据 |
 
 ### 视频、IMU 与深度
 
 | 结构 | 字段与单位 |
 | --- | --- |
-| `cb_video_frame` | `jpeg` / `jpeg_size`、`sequence`、`timestamp_monotonic_ns`、`width` / `height`、`flags`、`exposure_us[2]`（左 / 右，µs） |
+| `cb_video_frame` | `h264` / `h264_size` 或 `jpeg` / `jpeg_size`、`sequence`、`timestamp_monotonic_ns`、`width` / `height`、`flags`、`exposure_us[2]`（左 / 右，µs） |
 | `cb_imu_sample` | `sequence`、`timestamp_monotonic_ns`、`accel[3]`（m/s²）、`gyro[3]`（rad/s）、`flags`；`temperature` 当前保留无有效值 |
 | `cb_frame_meta` | `sequence`、`timestamp_monotonic_ns`、`payload_size`、`width` / `height` / `stride`、`format` / `flags`，不含像素 |
 | `cb_stereo_mode` | `id`、`width` / `height`、`projection`、`max_fps`、`model_type`；`network_width` / `network_height` 为网络输入尺寸 |
@@ -1226,6 +1386,7 @@ int cb_set_terminal_size(cb_t *host, uint16_t cols, uint16_t rows, uint64_t requ
 | `cb_slam_options` | `map_name`、`map_mode`、`dense_reconstruction` |
 | `cb_slam_pose` | `run_id`、`timestamp_monotonic_ns`、`frame_id`、`epoch`、`position[3]`（m）、`quaternion_xyzw[4]`（Hamilton）、`velocity[3]`（m/s） |
 | `cb_calibration_options` | `tag_rows` / `tag_cols`、`tag_size_metres`、`tag_spacing` |
+| `cb_camera_calibration_options` | [相机模型、标定板类型与尺寸](#cb_calibration_start_camera) |
 | `cb_calibration_preview` | `width` / `height` 表示预览尺寸；其余字段为 `camera_count`、`sequence`、`timestamp_monotonic_ns` |
 
 `cb_slam_pose` 不含位姿协方差。`frame_id` 表示关联图像的帧序号，`run_id` 区分运行会话。坐标轴方向、安装尺寸和变换公式见第一章的[坐标系](chapter-1.md#坐标系)。
@@ -1310,7 +1471,15 @@ JSON 中，`current` 和 `total` 分别是当前帧和累计统计。`points` �
 
 ## 版本与许可
 
-SDK 当前版本宏为 `CB_SDK_VERSION = "1.1.0"`，运行时版本通过 `cb_sdk_version()` 或 `cb_sdk_version_numbers()` 查询。升级时使用配套的头文件、SDK 实现和固件，并重新编译应用。通过设备能力与模式查询选择可用功能。
+SDK 和 Viewer 的版本号有三段，OTA 升级包的版本号有两段。以下示例以 SDK `1.0.0` 为准。
+
+| Viewer | OTA | 兼容性 |
+| --- | --- | --- |
+| `1.0.3` | `1.0` | 完全兼容，修订号不影响使用 |
+| `1.2.0` | `1.1` | 主版本相同，可使用共同支持的功能 |
+| `2.0.0` | `1.0` | Viewer 主版本不同，不兼容 |
+
+编译时可通过 `cb_sdk.h` 中的 `CB_SDK_VERSION` 查看 SDK 版本。运行时可调用 `cb_sdk_version()` 或 `cb_sdk_version_numbers()` 查询版本。更新 SDK 后，使用配套的头文件和库重新编译应用。
 
 SDK 和 Viewer 第一方代码采用 Apache-2.0，完整许可分别见源码包 `LICENSE`，第三方组件见 `cambold_sdk/THIRD_PARTY.md`。分发时保留所含组件的许可与版权文件。
 

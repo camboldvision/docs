@@ -6,14 +6,20 @@
   <meta name="description" content="CamBold 用户与开发者文档：开箱上手、深度与建图定位、相机标定与报告、统一 C SDK、Debian 12 板端应用开发。">
   <meta name="theme-color" content="#2563eb">
   <title>CamBold · 用户与开发者文档</title>
-  <link rel="icon" type="image/svg+xml" href="assets/images/mark.svg">
+  <link rel="icon" type="image/webp" href="assets/images/mark.webp">
   <link rel="stylesheet" href="assets/vendor/docsify/core.css">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-  <button id="wiki-language" type="button" class="wiki-language" aria-label="Switch to English">English</button>
+  <div class="wiki-controls">
+    <span class="wiki-preview" id="wiki-preview" hidden></span>
+    <select id="wiki-version" aria-label="文档版本" hidden></select>
+    <button id="wiki-language" type="button" aria-label="Switch to English">English</button>
+  </div>
   <div id="app">正在加载 CamBold 文档……</div>
   <noscript>请启用 JavaScript，或直接阅读本目录中的 Markdown 文档。 Enable JavaScript, or read the Markdown files directly.</noscript>
+  <script id="wiki-releases" type="application/json">{}</script>
+  <script src="assets/version.js"></script>
   <script src="assets/site.js"></script>
   <script src="assets/vendor/docsify/docsify.min.js"></script>
   <script src="assets/vendor/prism/prism-c.js"></script>

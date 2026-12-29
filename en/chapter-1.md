@@ -1,151 +1,72 @@
 # Chapter 1 · Getting started
 
-This chapter covers camera connection, Viewer operations, and building on Windows.
-See [Linux and macOS](#linux-and-macos) for platform differences. Hardware specifications,
-connector orientation, and mechanical dimensions are on the [home page](README.md).
+[Firmware update](#firmware-update) · [Troubleshooting](#troubleshooting) · [Hardware specifications and dimensions](README.md)
 
 ## 1. Prepare the camera and computer
 
-Use a 64-bit Windows 10 or 11 computer, the camera, and a USB data cable. For the
-first connection, use the supplied short cable and connect directly to the computer.
-
-The camera uses a USB 2.0 High-Speed data connection.
-
-The camera accepts **5 V only**; use a supply capable of at least **2 A**. USB
-carries both power and data. If it repeatedly disconnects or re-enumerates, check
-the cable, USB port, and power supply first.
-
-| Software | Runs on | Purpose |
-| --- | --- | --- |
-| CamBold Viewer | Computer | Display images/maps, change settings, start camera tasks |
-| Firmware / on-board services | Camera | Capture images/IMU; run depth, SLAM, and calibration |
-| CamBold SDK | Your application | Control the camera and receive data |
-
-The camera runs Debian 12. Viewer previews images and controls it over USB.
+Connect the camera directly to your computer with the supplied USB data cable. Use a **5 V** USB port that can supply at least **2 A**.
 
 ## 2. Download and open Viewer
 
-Download the Windows executable from [Viewer Releases](https://github.com/camboldvision/cambold_viewer/releases).
-Other operating systems currently require a source build. The Windows release
-is a single executable: no extraction or installation is required.
+On 64-bit Windows 10 or 11, download `cambold_viewer.exe` from [Viewer Releases](https://github.com/camboldvision/cambold_viewer/releases). For other systems, see [Linux and macOS](#linux-and-macos).
 
 ### First connection
 
-1. Connect the camera and wait for Windows to recognize its USB interfaces.
-2. Open `cambold_viewer.exe`.
-3. Select a camera in the top-bar **Device** menu. The serial number after the
-   product name identifies each camera. Click **Refresh devices** if needed.
-4. Check the upper-right status: **online** confirms the selected camera's control connection.
-   The product name appears at the upper left.
-5. Click **English** in the top bar if the interface starts in Chinese. The
-   language button changes all pages and reports and saves the selection for
-   future launches. Use the Chinese-language button to switch back.
+1. Double-click `cambold_viewer.exe`. If Windows reports that WebView2 is missing, install the [Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) and reopen Viewer.
+2. Select your camera from the **Device** menu at the top. Wait for **online** in the upper-right corner.
 
-Viewer uses Microsoft Edge WebView2. If the runtime is missing, install the **Evergreen Runtime** from
-[Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/),
-then reopen Viewer.
+Use the language switch at the top of Viewer to choose English or Chinese.
 
 ### Select and switch cameras
 
-Multiple cameras can be attached to one computer. Viewer connects to one at a
-time. Select another camera in **Device**, wait for **online**, then start its
-preview or other operations. If the active camera is unplugged, select a
-remaining camera directly from the list.
-
-Switching stops computer-side rosbag recording and the previous camera's image
-preview. Finish recording and stop/save mapping as needed before switching.
-After selecting the original camera again, you can check its calibration task status.
-
-Viewer runs one instance per Windows login session, or per user on Linux and
-macOS. Launching it again activates the existing window. SDK applications can
-select devices as shown in [Chapter 2](chapter-2.md#enumerate-and-open-devices-example).
+If you have several cameras connected, select one by serial number under **Device**. Switching cameras stops the previous preview and recording. Save your map before switching.
 
 ### Check the connection
 
-If the status is not online:
-
-1. Click **Refresh devices** and select the intended camera.
-2. Close SDK applications using that camera. If preview fails to open, close
-   Windows Camera and other applications using its video interface.
-3. Try a short data cable, connect directly, and allow the camera to boot.
-4. Open Windows Device Manager and check for warning icons on camera or USB interfaces.
-
-Firmware exposes standard UVC video and WinUSB control interfaces, each with its
-own driver. If installing drivers manually, select the individual interface and
-preserve the composite device's other drivers. See [Troubleshooting](#troubleshooting).
+If Viewer shows **offline**, click **Refresh devices** and select the camera again. If the camera is missing from the list, try another USB data cable or port.
 
 ## 3. Image preview
 
-The camera provides standard UVC video and can be viewed in Windows Camera.
-Use Viewer when you also need source timestamps and IMU data.
-
-1. Open the **Camera** tab.
-2. Click **Start preview** under **Live preview**.
-3. Click **Stop preview** to stop the stream.
-
-The top-bar **Image** value is the received image rate. Change the requested rate
-with **Frame rate**.
+Open the **Camera** tab and click **Start preview** under **Live preview**. If the preview stays blank, close other applications using the camera and restart the preview.
 
 ### Interface layout
 
-![Camera page layout](../assets/images/viewer-camera.png)
+![Camera page layout](../assets/images/viewer-camera.webp)
 
-| Area | Controls | Purpose |
-| --- | --- | --- |
-| Top status bar | CPU, Memory, Temp, Big cores, Image, IMU | Camera load, memory, temperature, big-core frequency, and received data rates |
-| Top controls | Language, Device, Frame rate, IMU output, Record rosbag | Interface language, camera selection, capture rate, IMU upload, local recording |
-| Camera | Raw preview, depth settings, rectified color, disparity, point cloud | Image preview and measurement |
-| SLAM | Mapping, localization, maps, trajectory | Pose estimation and map display |
-| Camera calibration | Capture, solve, reports | Camera and IMU calibration |
-| Terminal | Camera Linux shell | Files, networking, and application development |
-
-**IMU output** controls upload; **IMU** reports the received rate. Frame rate is
-measured in fps (frames per second). Firmware uses the external antenna; connect
-the antenna before using wireless features.
-
-Drag the dividers between the preview and depth area, or between images and the
-point cloud, to change their screen sizes. This does not change output resolution.
+| Task | Action |
+| --- | --- |
+| Set the frame rate | Choose a value from **Frame rate** at the top. |
+| Check the actual frame rate | Read **Image** at the top in frames per second (fps). |
+| Check the IMU data rate | Enable **IMU output** and read **IMU** at the top in Hz. |
+| Resize the views | Drag the dividers between the preview, depth image and point cloud. |
+| Record images and IMU data | Click [**Record rosbag…**](#record-a-rosbag) at the top. |
 
 ## Depth and point clouds
 
 ### Image types
 
-The camera rectifies stereo images before matching them. The pixel offset of a
-scene point between the two images is its **disparity**. Disparity, focal length,
-and baseline determine distance; valid pixels can then form a 3D point cloud.
-
 | Display | Content |
 | --- | --- |
-| Live preview | Original stereo fisheye images |
-| Rectified left RGB | Rectified color on the same timestamp and pixel grid as disparity |
-| Disparity · FP16 | False-color disparity; FP16 is its storage format |
-| 3D colored point cloud | The current depth frame, separate from the accumulated SLAM map |
+| **Live preview** | Original images from the left and right cameras |
+| **Rectified left RGB** | The left image after distortion correction. Point to a location to measure its distance |
+| **Disparity · FP16** | Colors indicate how near or far objects are |
+| **3D colored point cloud** | The position and color of each point in the current frame |
 
 ### Enable depth
 
-1. Open the depth settings on the Camera page. Stop and save active SLAM or
-   calibration tasks before changing geometry, and disable depth first.
-2. Select **Camera use**. With lenses side by side, choose **Horizontal · Perspective**.
-3. Choose accuracy and resolution under **Aspect / resolution**; each entry shows its maximum rate.
-   **Ultra-high accuracy** supports horizontal perspective at 448 × 256 and 2 fps.
-4. In horizontal mode, adjust **Horizontal focal (px)** and **Principal point cy (px)**.
-   In vertical mode, use horizontal focal length, **Principal point cx (px)**, and
-   **Vertical FOV (°)**. Click **Apply** and wait for camera confirmation.
-5. Click **Enable disparity** and check rectified color, disparity, cloud, and actual rate.
-6. Click **Disable disparity** to stop depth.
+1. Open the **Camera** tab. Finish any active mapping or calibration first.
+2. Select the orientation under **Camera use**. For side-by-side lenses, choose **Horizontal · Perspective**.
+3. Choose a [depth preset](README.md#depth-output-presets) under **Aspect / resolution** and click **Apply**.
+4. Click **Enable disparity** to view the rectified image, disparity and point cloud. Click **Disable disparity** before changing geometry settings.
 
-![Depth settings and displays](../assets/images/viewer-depth.png)
-
-Depth is computed on the camera and requires valid calibration and model files.
-Presets differ by accuracy class, resolution, and maximum rate; see the
-[home page](README.md#depth-output-presets) for the full list.
+![Depth settings and displays](../assets/images/viewer-depth.webp)
 
 ### Geometry settings
 
 | Setting | Meaning |
 | --- | --- |
 | Camera use | Horizontal perspective places the lenses side by side. Vertical cylindrical places the left camera above the right; Viewer rotates the preview 90°. |
-| Aspect / resolution | Rectified/disparity width × height, with accuracy class and maximum rate shown in each entry. |
+| Aspect / resolution | Rectified/disparity width × height, with accuracy and maximum frame rate. Ultra-high accuracy supports horizontal perspective at 448 × 256 and 2 fps. |
 | Horizontal focal (px) | Output `fx`. Horizontal mode uses `fy = fx`; vertical mode derives its angular Y scale from FOV. |
 | Principal point cy (px) | Horizontal mode, positive downward. Increasing `cy` removes more of the lower scene; `cx` stays at `(width - 1) / 2`. |
 | Principal point cx (px) | Vertical mode, in the output grid before display rotation. The Y principal point stays at `(height - 1) / 2`. |
@@ -153,9 +74,9 @@ Presets differ by accuracy class, resolution, and maximum rate; see the
 
 Horizontal and vertical modes save resolution, focal length, principal point, and FOV independently. Switching restores the corresponding settings.
 
-Enabling depth reduces and saves a higher camera rate to the preset limit; a lower rate stays unchanged. After disabling depth, use the top bar to select another rate.
+If the frame rate exceeds the preset limit, the camera lowers it to the limit and saves the new rate. After disabling depth, choose another rate in the top bar.
 
-**Disparity filtering** rejects matches outside the right camera's view or at occlusions. It can be switched during operation, defaults to enabled at boot, and is stored only in memory.
+**Disparity filtering** reduces errors near occlusions. The camera enables it at startup.
 
 ### Measurement and 3D controls
 
@@ -180,17 +101,17 @@ If no valid point is selected, the current viewing center is used.
 
 ## Epipolar validation
 
-Click **Epipolar validation** in the rectified-image area of the Camera page. Use the same AprilGrid target as joint calibration: Tag36h11 with a two-cell black border. Enter its tag rows, columns, and gap ratio. Physical tag size is not required.
+Use the [AprilGrid target for joint calibration](#target-preparation-and-joint-capture) to check how well corresponding points in the two images align. Use Tag36h11 tags with a two-cell black border.
 
-1. Stop SLAM and recording, leave calibration mode, and check the selected resolution, projection, and intrinsics.
-2. Click **Start validation**. The device temporarily captures at 30 fps, pauses depth preview, and detects and pairs corners by ID in its actual rectified images.
-3. Move the board across the centre, edges, and corners, varying its distance and tilt. The interface shows the current frame's mean absolute error, RMS error, maximum error, and detection rate.
-4. Inspect the accumulated error maps for both eyes. Cell colour represents RMS error; grey cells have no observations. Hover to inspect the sample count, signed mean, mean absolute error, RMS, and maximum error. The colour-scale limit is adjustable.
-5. Use **Pause** to inspect a frame or **Clear accumulation** to restart sampling. **Save report** writes a standalone HTML file containing images, error maps, and measurement data.
+1. Stop SLAM and recording and leave calibration mode. On the **Camera** tab, choose the resolution, projection and focal length you plan to use.
+2. Click **Epipolar validation** in the rectified image area. Enter the tag rows, columns and gap ratio, then click **Start validation**.
+3. Move the target across the center, edges and corners of the image. Vary its distance and angle.
+4. Check both error maps. Move the board into any gray cells to collect samples there. The cell color shows the root mean square error. Hover over a cell to see sample counts and errors.
+5. Click **Save report** and open the HTML file in a browser.
 
-Scroll to zoom both views, drag to pan, and click a corner to inspect its correspondence. Errors use native rectified pixels. Display rotation in vertical mode preserves these units. Current-frame error reads `—` when there are no matched corners.
+Scroll to zoom both images, drag to pan and click a corner to see its match. Errors are measured in rectified image pixels. A dash indicates that the frame has no matching corners.
 
-Stopping validation or closing the window restores the previous capture rate and depth preview state. Validation does not write EEPROM or alter calibration. Stop validation before changing rectification parameters, then start a new run. The device releases the validation task after 15 seconds without a client keepalive.
+Click **Pause** to inspect the current results or **Clear accumulation** to start collecting fresh samples. During validation, the camera captures images at 30 fps and pauses depth preview. Closing the validation window restores the previous frame rate and preview settings.
 
 ## Coordinate frames
 
@@ -203,7 +124,7 @@ orientation shown below.
 The IMU is to the right of and below the left camera in device coordinates;
 right corresponds to camera +X.
 
-![Camera and IMU axis directions](../assets/images/coordinate-frames.en.svg)
+![Camera and IMU axis directions](../assets/images/coordinate-frames.en.webp)
 
 | Frame | Positive X | Positive Y | Positive Z |
 | --- | --- | --- | --- |
@@ -226,7 +147,7 @@ transforms.
 
 ### IMU mounting position
 
-![CAD dimensions of the IMU mounting position in mm](../assets/images/IMU_extrinsic.jpg)
+![CAD dimensions of the IMU mounting position in mm](../assets/images/IMU_extrinsic.webp)
 
 The dimensions use the enclosure surfaces as references:
 
@@ -265,85 +186,44 @@ T_map_body = T_map_imu × inverse(T_body_imu)
 
 ## SLAM and maps
 
-**SLAM** means simultaneous localization and mapping. The camera estimates its
-pose while moving and combines observations in one coordinate frame. Maps can
-be saved and loaded; their default location is `/data/share`.
-
-New maps use the current projection, resolution, frame rate, focal length, and
-principal point. Configure these on the Camera page before starting. For a first
-test, use a short, well-lit indoor route with visible texture.
+Use **SLAM** to create a map as you move or to locate the camera on a saved map.
 
 ### Create a map
 
-1. Open **SLAM**. The top-bar online state confirms camera control; the SLAM
-   page's **READY** state confirms its separate algorithm connection.
-2. Select **New map** and enter a name such as `office_1`. Letters, numbers,
-   and underscores are convenient.
-3. Enable **Backend processing**. **Dense reconstruction** is off by default;
-   enable it for a colored dense map.
-4. Leave **Elevator motion estimation** off for normal indoor testing.
-5. Click **Start**. Keep the camera still briefly or move smoothly with parallax
-   while initialization completes.
-6. Walk slowly with sufficient overlap between successive views; revisit a known area.
-7. Once the first keyframe appears, click **Save map** to save progress while SLAM keeps running.
-   The first save adds the map to the list. **Save status** shows the number of manual saves in this run.
-   You can save again after new changes.
-8. When finished, click **Stop and save** to save later changes. Wait for completion before exiting or removing power.
+1. Open **SLAM** and wait for **READY**.
+2. Under **Operating mode**, select **New map** and enter a name such as `office_1`. If you reuse a name, the camera asks for confirmation and backs up the old map.
+3. Enable **Backend processing**. For a detailed color map, enable **Dense reconstruction**.
+4. Click **Start**. Hold the camera still or move it gently while it initializes.
+5. Move slowly in good light, keeping some of the same features in successive views. Retrace part of your route to help the camera correct the map.
+6. Click **Stop and save** when finished. Wait for saving to finish before closing Viewer or removing power.
 
-![SLAM page and runtime controls](../assets/images/viewer-slam.png)
+![SLAM page and runtime controls](../assets/images/viewer-slam.webp)
 
-**Keyframes** are representative views retained by the algorithm. **Sparse map
-points** are 3D features used for localization; dense reconstruction adds colored
-geometry from depth. **Loop closure** recognizes a previously visited place and
-corrects the map, updating existing keyframes and point clouds together.
-
-Keyframe selection and map-point creation depend on observation quality and
-motion. Image, pose, and map update rates are independent.
+After the first keyframe appears, click **Save map** to save progress while mapping continues.
 
 ### Load a map
 
-| Mode | Selection | Map behavior |
-| --- | --- | --- |
-| New map | Enter a new name | Saves a new map. Reusing a name asks for confirmation and backs up the old map. |
-| Resume mapping | Select a saved map and refresh the list if needed | Extends it in place after relocalization. |
-| Localization only | Select a saved map | Freezes the map and retains earlier mapping work. |
+1. Under **Operating mode**, choose **Resume mapping** to extend the map or **Localization only** to track the camera on the existing map.
+2. Select a map under **Saved maps**.
+3. Click **Start**. Point the camera at a familiar part of the scene and move slowly until the map shows the camera’s position and orientation.
 
-Use **Operating mode** to switch between **Localization only** and **Resume mapping**
-without interrupting tracking. Wait for the first keyframe on a new map.
-You can save earlier mapping work after switching to localization or pausing the backend.
-Localization-only runs need no save. Stop before changing maps, rebuilding, or copying the database.
+You can switch between these modes while tracking. After switching to **Localization only**, you can still save earlier mapping work.
 
-Maps such as `office_1.db` live in `/data/share`. See [Files, terminal and networking](#files-terminal-and-networking)
-for retrieval. Loading restores the map's camera geometry. Point toward a known,
-textured scene, move slowly, and wait for relocalization. Valid poses then use
-the loaded map's coordinate frame.
+To copy a map to your computer, stop SLAM and open the [shared folder](#files-terminal-and-networking). Each file uses the map name, for example `office_1.db`.
 
 ### Processing switches and display layers
 
-Processing switches change computation on the camera. Wait for confirmation
-after changing them; they can be used during a session.
-
 | Switch | Behavior |
 | --- | --- |
-| Backend processing | Disabling also disables dense reconstruction. Frontend poses and the existing map are retained; re-enabling resumes map processing. |
-| Dense reconstruction | Disabling continues sparse mapping and retains existing dense data. Re-enabling processes new frames only. |
-| Elevator motion estimation | Disabled by default; can be changed while running. Enable before entering an elevator and initialize in a normal environment first. |
+| Backend processing | Turning this off pauses mapping and dense reconstruction while the camera continues tracking position and orientation |
+| Dense reconstruction | Turn this on to generate a colored dense point cloud. Turning it off keeps the existing dense cloud and generates only sparse points. Turning it on again processes only new frames |
+| Elevator motion estimation | To measure vertical displacement, enable this feature outside the elevator and wait for initialization |
 
-Sparse cloud, dense cloud, keyframe frusta, and motion trail switches affect
-computer-side display independently of reconstruction mode. Existing sparse and
-dense clouds can be displayed together. Disabling dense reconstruction retains
-the existing dense cloud for display.
+Choose the layers to display near the bottom of the left panel. You can display sparse and dense clouds together.
 
-Both clouds use sphere-shaped points with a fixed screen size. Sparse mapping
-does not inherit the selected depth model's rate limit. Enabling independent
-depth preview still applies that depth mode's camera rate limit.
-Scroll the left panel to see layers and subscriptions:
+![SLAM display layers and subscriptions](../assets/images/viewer-slam-layers.webp)
 
-![SLAM display layers and subscriptions](../assets/images/viewer-slam-layers.png)
-
-During dense SLAM, the USB SDK pauses its IMU upload to reduce bandwidth. You can
-re-enable upload after disabling dense reconstruction or stopping SLAM. On-board
-LOCAL SDK subscriptions are unaffected.
+During dense reconstruction, the camera pauses IMU upload to the computer. After disabling dense reconstruction or stopping SLAM, turn **IMU output** back on to resume receiving IMU data.
 
 ### Tracking and trajectory display
 
@@ -371,15 +251,12 @@ a stop is confirmed.
 
 Viewer records stereo images and IMU to **ROS1 bag** files on the computer.
 
-1. Check available disk space.
-2. Click **Record rosbag...**, then **Choose...** to select a local path.
-3. Select **Images** and/or **IMU**.
-4. Click **Start recording** and verify recording before moving.
-5. Click **Stop recording** and wait for the file to close before exiting or copying it.
+1. Click **Record rosbag...**, then **Choose...** to select a local path. Check that the computer has enough disk space.
+2. Select the data to record. If **IMU** is unavailable, turn off [dense reconstruction](#processing-switches-and-display-layers).
+3. Click **Start recording** and confirm that recording has started before moving the camera.
+4. Click **Stop recording**. Wait for Viewer to close the file before copying or playing it.
 
-![Recording dialog](../assets/images/viewer-recording.png)
-
-IMU recording is unavailable during USB dense SLAM, as described above.
+![Recording dialog](../assets/images/viewer-recording.webp)
 
 | Topic | Data | frame_id |
 | --- | --- | --- |
@@ -398,18 +275,13 @@ extrinsics. Factory calibration supports depth and SLAM. Recalibrate after
 changing lenses, focus, or mechanical assembly.
 
 Open **Camera calibration → Enter calibration mode** and confirm. Tasks continue
-on the camera until completion or cancellation. Regular IMU and SLAM bulk data
-are paused. Parameters live in EEPROM at `/data/eeprom/camera_imu_calibration.yaml`
-and survive a system firmware flash.
+on the camera until completion or cancellation. Viewer pauses IMU and SLAM updates during calibration.
 
-![Calibration page](../assets/images/viewer-calibration.png)
+![Calibration page](../assets/images/viewer-calibration.webp)
 
 ### Static IMU calibration
 
-Static noise and joint calibration update different sections of the same YAML.
-**If valid IMU noise parameters are already present, proceed directly to joint calibration.**
-
-To measure noise again:
+If the camera already has valid IMU noise parameters, proceed to [joint calibration](#target-preparation-and-joint-capture).
 
 1. Fix the camera securely, avoid vibration, and maintain stable power.
 2. Click **Start stationary capture**. Keep it still for at least **120 continuous
@@ -419,11 +291,9 @@ To measure noise again:
 Stop stationary capture or Cancel current task discards unsaved capture data
 and retains existing calibration.
 
-Open **View calibration results → Static IMU noise report** to see all six Allan
-plots and noise parameters. The example below is from a real camera capture;
-blue is measured, green is fitted.
+Open **View calibration results → Static IMU noise report** to see the six Allan plots and noise parameters. Blue curves show measurements and green curves show fitted values.
 
-![Six-axis IMU Allan deviation curves](../assets/images/viewer-imu-allan.png)
+![Six-axis IMU Allan deviation curves](../assets/images/viewer-imu-allan.webp)
 
 If an axis's random walk cannot be identified independently, the report explains
 the limitation and saves a conservative upper bound.
@@ -436,10 +306,10 @@ Enter the physical target's dimensions:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | Tag rows / columns | 6 / 6 | Number of tags in each direction |
-| Black tag size (m) | 0.0352 | `tagSize`, excluding white spacing |
-| Tag gap / black tag size | 0.3 | `tagSpacing` |
+| Black tag size (m) | 0.0352 | Measure the outer edge of one black tag border. For 35.2 mm, enter `0.0352` |
+| Tag gap / black tag size | 0.3 | Divide the gap between two adjacent black borders by the black tag edge length |
 
-![Calibration motion: third-person view and synchronized camera view](../assets/images/calibration-motion.gif)
+![Calibration motion: third-person view and synchronized camera view](../assets/images/calibration-motion.webp)
 
 1. Fix a flat, accurately sized target under uniform lighting. Secure both
    lenses so they remain fixed as the camera moves.
@@ -457,26 +327,17 @@ Enter the physical target's dimensions:
 
 ### View and back up results
 
-Results can be read in normal mode. Select current parameters, the joint report,
-or the static report under **View calibration results**. In the joint report:
+In **View calibration results**, select the current parameters, joint calibration report or static noise report.
 
-1. Check **Joint stereo optimization** for duration, iteration count, and
-   termination reason. If an iteration-limit warning says a result was retained,
-   inspect the report and validation results before deciding whether to recalibrate.
-2. Inspect each camera's RMS, per-frame errors, and **Corners and projections in
-   the worst frame** for blur, glare, or corner detection errors. Error statistics,
-   coverage, and the worst-frame view all use retained corners.
-3. Leave calibration mode, select the intended output resolution, projection,
-   and focal length on the Camera page, then run [Epipolar validation](#epipolar-validation).
-   Cover the center, edges, and corners with the target.
+| Item | What to check |
+| --- | --- |
+| Joint stereo optimization | Check the duration, iteration count and termination reason. If the camera retained a result after reaching the iteration limit, review reprojection errors and epipolar validation before deciding whether to recalibrate |
+| Reprojection error | Compare RMS errors and per-frame curves for the left and right cameras. Check **Corners and projections in the worst frame** for blur, glare or corner detection errors. Error and coverage statistics use the retained corners |
+| Epipolar angular error | This measures the angular difference between corresponding points in milliradians (mrad) |
 
-Reprojection errors use original-image pixels. Epipolar validation uses the
-current rectified-image pixels; the report's epipolar angular error uses mrad.
-Read each metric in its stated unit. Repeat validation after changing output
-resolution or focal length.
+While the solver runs, the **Optimization cost** plot shows its progress. The completed report gives reprojection errors in original image pixels.
 
-The **Optimization cost** plot shows progress within the current solving stage.
-Read pixel RMS and error curves in the completed report.
+Leave calibration mode and run [epipolar validation](#epipolar-validation). Repeat validation after changing the output resolution or focal length.
 
 | File | Path |
 | --- | --- |
@@ -486,39 +347,62 @@ Read pixel RMS and error curves in the completed report.
 | Static report | `/data/share/calibration/imu_report.json` |
 | Accumulated static statistics for refitting | `/data/share/calibration/imu_statistics.json` |
 
-## Files, terminal and networking
-
-USB exposes an MTP device named `CamBold Cx`. Windows and Linux can access it
-directly; macOS requires an MTP application. It provides access to `/data/share`.
-Use `sudo` when managing protected files from the camera shell.
-
-![Windows MTP device](../assets/images/Windows_MTP.png)
-
-## Terminal login
-
-1. Keep USB connected and open **Terminal**.
-2. At the login prompt enter **cambold**.
-3. Enter the factory password **cambold**. Password characters are not displayed.
-4. Type commands at the shell prompt, such as `cambold@...:~$`.
-
-![Viewer terminal](../assets/images/terminal.png)
-
-Run these commands individually **inside Viewer Terminal**:
+To back up your calibration, run the following command in the [camera terminal](#terminal-login). Copy `camera_imu_calibration.backup.yaml` from the [shared folder](#files-terminal-and-networking) to your computer. Keep backups for each camera under its serial number.
 
 ```bash
-ls -lh /data/share
-df -h /data
-free -h
-hostname -I
+cp /data/eeprom/camera_imu_calibration.yaml /data/share/camera_imu_calibration.backup.yaml
 ```
 
-They show shared files, storage, memory, and camera IP addresses. Use `top` to
-view processes (`q` exits), `passwd` to change the password, and `sudo` for
-administrator privileges.
+## Firmware update
+
+Download the latest `.ota` package from [Google Drive](https://drive.google.com/drive/folders/1Pi_fAlT-vHt8rmq340VVyDiTswFzmqAX?usp=sharing) or [Baidu Netdisk](https://pan.baidu.com/s/1Wbquh7pps0Dlovj_Zvk3Ew?pwd=29xy). The screenshots below use `C1_v1.0.ota` in an offline demo.
+
+1. Connect the camera to your computer with a USB data cable. In Viewer, select your camera from the **Device** menu and wait for **online** in the upper-right corner.
+2. Stop any recording, mapping or localization. If calibration is in progress, wait for it to finish and click **Leave calibration mode**.
+3. Return to the **Camera** tab and click **Firmware update** at the far right of the tab bar.
+
+   ![Firmware update button at the right end of the Viewer tab bar](../assets/images/viewer-ota-entry.en.webp)
+
+4. Click **Select .ota package…** and open the file you downloaded. To check the last installed version, click **Read version** if the button appears.
+
+   ![Read version and Select .ota package controls in the update dialog](../assets/images/viewer-ota-select.en.webp)
+
+5. Check the camera serial number and **Package version**, then click **Update**. On your first update, you can continue even if **Last OTA** shows **No record**.
+
+   ![Selected package, camera serial number, package version and Update button](../assets/images/viewer-ota-package.en.webp)
+
+6. The camera restarts automatically. Keep power and USB connected until Viewer shows **Update complete. Camera reconnected**, then click **Close**.
+
+   ![Viewer shows 100% and confirms that the camera has reconnected](../assets/images/viewer-ota-done.en.webp)
+
+## Files, terminal and networking
+
+Connect the camera by USB and open **CamBold Cx** in your computer’s file manager to copy maps and calibration reports. On macOS, use an MTP file transfer app or [SCP](#wi-fi-and-remote-access).
+
+![Windows MTP device](../assets/images/Windows_MTP.webp)
+
+### Terminal login
+
+1. Keep the USB cable connected and open **Terminal**.
+2. At `login:`, enter the username `cambold` and press Enter.
+3. At `Password:`, enter the factory password `cambold` and press Enter. The terminal hides the password.
+4. Run commands when the prompt shows `cambold@cambold:~$`.
+
+![Viewer terminal](../assets/images/terminal.webp)
+
+| Command | Purpose |
+| --- | --- |
+| `ls -lh /data/share` | List shared files and their sizes |
+| `df -h /data` | Check storage space |
+| `free -h` | Check memory usage |
+| `hostname -I` | Show the camera's IP addresses |
+| `top` | View running processes. Press `q` to exit |
+| `passwd` | Change the current account's password |
+| `sudo` | Run a command with administrator privileges |
 
 ### Wi-Fi and remote access
 
-In Viewer Terminal:
+Attach the external antenna. Run the following commands in Viewer Terminal.
 
 ```bash
 nmcli device status
@@ -550,43 +434,7 @@ scp .\my_file.txt cambold@192.168.1.100:/data/share/
 
 MTP is also available for direct file transfers.
 
-## Settings and firmware
-
-### Configuration files
-
-Frame rate, active projection, and the separate depth settings for both projections
-persist in `/data/eeprom/camera_config.json`. Calibration is stored as
-`camera_imu_calibration.yaml` in the same directory. Wait for write confirmation.
-Disparity filtering, the elevator switch, and data subscriptions are runtime controls.
-
-The **16 KiB EEPROM** stores device parameters. Calibration belongs to a specific
-camera; record its device identity when backing up. In the camera terminal:
-
-```bash
-cp /data/eeprom/camera_imu_calibration.yaml /data/share/camera_imu_calibration.backup.yaml
-```
-
-Copy the backup to the computer with MTP or SCP.
-
-### Full firmware upgrade
-
-Flashing rewrites the system. Back up maps, user files, and device calibration,
-and use firmware matching the hardware revision. Use the supplied firmware,
-Rockchip Windows driver, and RKDevTool package.
-
-Install the driver, open RKDevTool, then run in the camera terminal:
-
-```bash
-sudo reboot loader
-```
-
-The camera leaves normal USB mode and enters Loader mode. Once RKDevTool detects
-it, select matching firmware and keep power/USB connected throughout flashing.
-After reboot, reopen Viewer and check connection, images, and calibration.
-
 ## Build from source on Windows
-
-Build from source to modify the interface, debug, or use unreleased source changes.
 
 ### 1. Install development tools
 
@@ -655,9 +503,9 @@ C:\CamBold\
     third_party\
 ```
 
-Viewer references the sibling `cambold_sdk`. Alternatively, choose **Code →
-Download ZIP** in each repository, extract completely, and rename the directories
-to match this layout.
+Viewer expects `cambold_sdk` in a sibling directory. Keep the directory names and layout shown above.
+
+You can also choose **Code → Download ZIP** in the [SDK repository](https://github.com/camboldvision/cambold_sdk) and the [Viewer repository](https://github.com/camboldvision/cambold_viewer). Extract both archives and rename the directories to match this layout.
 
 ### 3. Configure, compile and run
 
@@ -669,17 +517,15 @@ cmake -S cambold_viewer -B build/viewer -G Ninja -DCB_SDK_BACKEND=USB -DCMAKE_BU
 cmake --build build/viewer --target cambold_viewer --parallel 4
 ```
 
-`-S` is the source directory, `-B` the build directory, and `Release` enables
-release optimization. The first command configures; the second compiles. Use
-`--parallel 2` instead if memory is limited. Successful configuration prints
-`Configuring done` and `Generating done`; compilation should finish without
-`FAILED` or `error:`. The executable is:
+`-S` selects the source directory, `-B` selects the build directory and `Release` enables optimization. `--parallel 4` runs four build jobs at a time. Use `--parallel 2` if memory is limited.
+
+After a successful build, CMake writes the executable to this location.
 
 ```text
 C:\CamBold\build\viewer\cambold_viewer.exe
 ```
 
-Close the running Viewer before launching the newly built executable:
+Close any running copy of Viewer to release the USB connection and local preview port. Double-click the executable or run this command in UCRT64.
 
 ```bash
 ./build/viewer/cambold_viewer.exe
@@ -695,7 +541,7 @@ For Ubuntu 22.04 / Debian 12 with WebKit2GTK 4.1:
 
 ```bash
 sudo apt update
-sudo apt install build-essential git cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+sudo apt install build-essential git cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libavcodec-dev libavutil-dev libssl-dev
 mkdir -p ~/CamBold
 cd ~/CamBold
 git clone https://github.com/camboldvision/cambold_sdk.git
@@ -710,8 +556,6 @@ If configuration disables Viewer, check GTK3 and WebKit2GTK development packages
 
 ### macOS
 
-> macOS support is currently incomplete and is not the recommended development platform.
-
 Install Apple's command-line tools:
 
 ```bash
@@ -721,31 +565,32 @@ xcode-select --install
 Install [Homebrew](https://brew.sh/) and follow its `brew shellenv` instructions:
 
 ```bash
-brew install cmake ninja
+brew install cmake ninja pkg-config ffmpeg openssl@3
 mkdir -p ~/CamBold
 cd ~/CamBold
 git clone https://github.com/camboldvision/cambold_sdk.git
 git clone https://github.com/camboldvision/cambold_viewer.git
-cmake -S cambold_viewer -B build/viewer -G Ninja -DCB_SDK_BACKEND=USB -DCMAKE_BUILD_TYPE=Release
+cmake -S cambold_viewer -B build/viewer -G Ninja -DCB_SDK_BACKEND=USB -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
 cmake --build build/viewer --target cambold_viewer --parallel 4
 sudo ./build/viewer/cambold_viewer.app/Contents/MacOS/cambold_viewer
 ```
 
-Viewer uses system WebKit. Raw USB capture currently requires **sudo** and the
-Mac user's administrator password. MTP and user ACM may be unavailable during
-capture and can re-enumerate after release. SSH/SCP remain alternatives.
+macOS requires administrator privileges for direct USB access. When `sudo` prompts for a password, enter your Mac administrator password.
+
+If you cannot open the camera's shared folder or serial port during capture, close Viewer and other camera applications and try again. You can use [SCP](#wi-fi-and-remote-access) to copy files during capture.
 
 ## Troubleshooting
 
 | Symptom | Action |
 | --- | --- |
-| Camera online, SLAM cannot start | Wait for the separate READY handshake and read the SLAM error. Reopen Viewer after a service restart if needed. |
-| Depth Apply fails / camera busy | Stop and save SLAM, disable depth, leave calibration, then apply. Check calibration, EEPROM, and logs if it persists. |
-| Raw image works; rectified/cloud views are empty | Check depth enable, calibration/model availability, and valid scene disparity. |
-| Large calibration errors | Check target size, lens fixation, sharpness, glare, coverage, multi-axis motion, and error frames; then run epipolar validation. |
-| Viewer turns white or reports out of memory after extended use | Reopen Viewer and check the on-device task status; calibration continues on the camera. |
+| Where can I find the version numbers? | The upper-left corner shows the Viewer version. Open **Firmware update** to see **Last OTA**. Click **Read version** if shown. |
+| No **Firmware update** button | [Download and open the latest Viewer](#_2-download-and-open-viewer). |
+| Camera online, SLAM cannot start | Open **SLAM** and check the status and any error messages. Wait for **Ready** before starting. |
+| Camera busy when changing depth settings | Stop SLAM and save the map, leave calibration mode and click **Disable disparity** before changing the settings |
+| Live preview works but the rectified image or point cloud is empty | Click **Enable disparity** and point the camera at a well-lit object with plenty of detail |
+| Large calibration errors | Check target dimensions, lens mounting, focus, coverage, motion around all axes and the error frames in the report. Then run epipolar validation |
+| Viewer turns white or reports low memory after extended use | Reopen Viewer. If calibration was running, open **Camera calibration** to check its progress |
 | SSH cannot connect | Check IP/network in USB Terminal. Verify device identity before accepting a changed fingerprint after flashing. |
 | USB, SSH, and MTP all stop responding | Restore connectivity, then [export diagnostics](chapter-3.md#troubleshooting-records). |
 
-When reporting a problem, include Viewer/firmware versions, device name, steps,
-and the exact error. Include diagnostics and service logs where relevant.
+When reporting a problem, include the Viewer and firmware versions, the device name, the steps to reproduce the issue and the exact error message.

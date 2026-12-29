@@ -44,7 +44,7 @@ Dimensions refer to the output grid before display rotation. Viewer and SDK quer
 
 The camera provides USB Type-C and GH1.25 10-pin connectors.
 
-![Camera connectors](../assets/images/接口.jpg)
+![Camera connectors](../assets/images/接口.webp)
 
 ### Type-C
 
@@ -54,13 +54,13 @@ In host mode, Type-C accepts USB network adapters, storage drives, and hubs. Dis
 
 ### GH1.25 10P
 
-This connector provides power, CAN, UART, and I²C. UART and I²C signals use 3.3 V levels. See [Chapter 3](chapter-3.md#can-uart-and-i²c) for Linux device paths and wiring.
+This connector provides power, CAN, UART, and I²C. UART and I²C signals use 3.3 V levels. See [Chapter 3](chapter-3.md#can-uart-and-i2c) for Linux device paths and wiring.
 
 GH1.25 and Type-C can supply power simultaneously through reverse-current protection. Each GH1.25 wire supports up to 1 A; connect both 5 V wires and both ground wires when powering the camera.
 
 ## Mechanical dimensions
 
-![Enclosure and mounting-hole dimensions in mm](../assets/images/mechanical.jpg)
+![Enclosure and mounting-hole dimensions in mm](../assets/images/mechanical.webp)
 
 ## Contact
 

@@ -200,9 +200,23 @@ sudo i2ctransfer -y 2 w1@0x48 0x00 r1
 | `/data/share` | MTP 共享文件、用户程序、默认地图目录 |
 | `/data/eeprom` | 16 KiB EEPROM，存标定与设备配置 |
 | `/data/eeprom/camera_imu_calibration.yaml` | 当前设备标定 |
-| `/data/eeprom/camera_config.json` | 持久设备配置 |
+| `/data/eeprom/camera_config.json` | 帧率、投影方式及各投影模式的深度参数 |
 | `/data/share/calibration/` | 详细标定报告，宜与对应 YAML 一并备份 |
 | `/data/share/camera_imu_calibration.previous.yaml` | 最近一次保存前的标定备份 |
+
+## 重装相机系统
+
+重装系统会覆盖相机上的数据。请先将地图、个人文件和[标定参数](chapter-1.md#查看与备份结果)备份到电脑。
+
+1. 在 Windows 电脑上安装重装工具包中的 USB 驱动，打开 RKDevTool。
+2. 用 USB 数据线连接相机，在 Viewer 的[相机终端](chapter-1.md#终端登录)执行以下命令。
+
+   ```bash
+   sudo reboot loader
+   ```
+
+3. 等 RKDevTool 识别到 Loader 设备，选择与相机硬件版本匹配的 `.img` 文件，开始刷写。
+4. 保持供电和 USB 连接。相机重启后，打开 Viewer，检查图像预览和标定参数。
 
 ## 故障现场
 

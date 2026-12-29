@@ -200,35 +200,23 @@ sudo i2ctransfer -y 2 w1@0x48 0x00 r1
 | `/data/share` | MTP files, user applications and default map directory |
 | `/data/eeprom` | 16 KiB EEPROM for calibration and configuration |
 | `/data/eeprom/camera_imu_calibration.yaml` | Current calibration |
-| `/data/eeprom/camera_config.json` | Persistent configuration |
+| `/data/eeprom/camera_config.json` | Frame rate, projection model and depth settings for each model |
 | `/data/share/calibration/` | Detailed reports; back up with matching YAML |
 | `/data/share/camera_imu_calibration.previous.yaml` | Calibration before the latest save |
 
-## Services and logs
+## Reinstall the camera system
 
-| Service | Function |
-| --- | --- |
-| `stereo-imu-capture.service` | Camera/IMU capture, depth processing, SDK transport |
-| `soc-uvc-broker.service` | UVC video output |
-| `rkaiq_3A.service` | Camera image processing and exposure control |
-| `cambold_calibration.service` | Static IMU and joint camera–IMU calibration |
-| `cambold_slam.service` | Localization, mapping, and map management |
-| `eeprom-utfs.service` | EEPROM parameter-file access |
-| `cambold-launcher.service` | Packaged application loading |
-| `cambold-diagnostics.service` | Fault recording and diagnostic export |
+Reinstalling the system overwrites data on the camera. Back up your maps, personal files and [calibration data](chapter-1.md#view-and-back-up-results) to your computer first.
 
-Check service state and records from the current boot in the camera terminal:
+1. On a Windows computer, install the USB driver supplied with the installation tools and open RKDevTool.
+2. Connect the camera by USB. Run the following command in the [camera terminal](chapter-1.md#terminal-login) in Viewer.
 
-```bash
-systemctl status stereo-imu-capture.service cambold_calibration.service cambold_slam.service --no-pager
-sudo journalctl -u stereo-imu-capture.service -u cambold_calibration.service -u cambold_slam.service -b -n 100 --no-pager
-```
+   ```bash
+   sudo reboot loader
+   ```
 
-Query runtime state and task errors through Viewer or the SDK. Service records
-show process startup, exit, and restarts. Substitute other service names in the
-commands to inspect them.
-
-Before updating on-device applications, stop and save SLAM and finish calibration and recording. Replace programs, configuration, and models using the matching update package. Model directories contain indexes and shared data files; copy the complete set. Restart the affected service and check images, connection, and task state.
+3. Once RKDevTool detects a Loader device, select the `.img` file for your hardware revision and start flashing.
+4. Keep power and USB connected. After the camera restarts, open Viewer and check the image preview and calibration settings.
 
 ## Troubleshooting records
 
